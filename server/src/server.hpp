@@ -1,0 +1,43 @@
+/**
+ * @file server.hpp
+ * @brief Relay server: tracks who is online and forwards packets.
+ */
+#ifndef DIOMEDES_SERVER_HPP
+#define DIOMEDES_SERVER_HPP
+
+#include <asio.hpp>
+#include <array>
+#include <cstddef>
+#include <map>
+#include <memory>
+#include <set>
+
+#include "config.hpp"
+#include "protocol.hpp"
+
+using ClientId = std::array<unsigned char, Protocol::ID_SIZE>;
+
+class Session;
+
+class Server
+{
+public:
+    Server(asio::io_context &io, const ServerConfig &config);
+
+    /** Accepts connections until stop() is called. */
+    asio::awaitable<void> run();
+    void stop();
+    void log_online() const;
+
+private:
+    friend class Session;
+
+    asio::ip::tcp::acceptor acceptor_;
+    std::size_t max_per_ip_;
+    std::multiset<asio::ip::address> addresses_; // memory only, never logged
+    std::size_t next_number_ = 1;
+    std::map<ClientId, std::shared_ptr<Session>> online_;
+    std::map<std::size_t, std::weak_ptr<Session>> sessions_;
+};
+
+#endif

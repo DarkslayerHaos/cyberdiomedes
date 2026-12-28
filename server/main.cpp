@@ -31,6 +31,9 @@ int main(int, char *argv[])
                                    server.stop();
                                } });
 
+#ifdef _WIN32
+        SetConsoleOutputCP(CP_UTF8); // the banner uses UTF-8 characters
+#endif
         std::cout << Banner::text("relay server")
                   << "  end-to-end encrypted | no logs on disk | Ctrl+C to stop\n\n";
         log_line(Level::Ok, "listening on " + config.bind + ":" + std::to_string(config.port));

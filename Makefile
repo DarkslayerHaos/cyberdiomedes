@@ -8,7 +8,8 @@ ifeq ($(OS),Windows_NT)
     SERVER = diomedes-server.exe
     CLIENT = diomedes-client.exe
     CXXFLAGS += -D_WIN32_WINNT=0x0A00 -DSODIUM_STATIC
-    LDFLAGS = -static
+    CXXFLAGS += -ffunction-sections -fdata-sections
+    LDFLAGS = -static -s -Wl,--gc-sections
     LIBS = -lsodium -lcrypto -lws2_32 -lmswsock -lcrypt32
 else
     SERVER = diomedes-server

@@ -1,7 +1,7 @@
 CXX = g++
 CXXFLAGS = -std=c++20 -Wall -Wextra -O2 -fstack-protector-strong -Icommon/include -DASIO_STANDALONE
 
-SERVER_SRCS = server/main.cpp server/src/config.cpp server/src/server.cpp
+SERVER_SRCS = server/main.cpp server/src/config.cpp server/src/server.cpp server/src/dashboard.cpp
 CLIENT_SRCS = client/main.cpp client/src/console.cpp client/src/profile.cpp client/src/session.cpp
 
 ifeq ($(OS),Windows_NT)
@@ -9,8 +9,8 @@ ifeq ($(OS),Windows_NT)
     CLIENT = diomedes-client.exe
     CXXFLAGS += -D_WIN32_WINNT=0x0A00 -DSODIUM_STATIC
     CXXFLAGS += -ffunction-sections -fdata-sections
-    LDFLAGS = -static -s -Wl,--gc-sections
-    LIBS = -lsodium -lcrypto -lws2_32 -lmswsock -lcrypt32
+    LDFLAGS = -static -Wl,--gc-sections,--strip-all
+    LIBS = -lsodium -lcrypto -lws2_32 -lmswsock -lcrypt32 -lpsapi
 else
     SERVER = diomedes-server
     CLIENT = diomedes-client

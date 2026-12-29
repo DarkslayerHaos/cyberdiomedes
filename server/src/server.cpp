@@ -15,9 +15,7 @@ using namespace std::chrono_literals;
 
 namespace
 {
-    constexpr std::size_t MAX_SESSIONS = 256;
     constexpr std::size_t MAX_QUEUED_BYTES = 1024 * 1024;
-    constexpr int MAX_FRAMES_PER_SECOND = 50;
     constexpr auto HELLO_TIMEOUT = 10s;
     constexpr auto IDLE_TIMEOUT = 60s;
 }
@@ -74,8 +72,6 @@ private:
             server_.addresses_.erase(slot);
         log_line(reason == "disconnected" ? Level::Info : Level::Warn,
                  "#" + std::to_string(number_) + " left (" + reason + ")");
-        if (registered_)
-            server_.log_online();
 
         // Give pending replies (such as an error code) a chance to be sent.
         closing_ = true;
@@ -128,7 +124,7 @@ private:
                 window_start = now;
                 frames = 0;
             }
-            if (++frames > MAX_FRAMES_PER_SECOND)
+            if (++frames > server_.rate_limit_)
             {
                 send_error(Protocol::ErrorCode::RateLimited);
                 reason = "rate limit";
@@ -183,6 +179,8 @@ private:
     {
         send_error(code);
         reason = why;
+        if (!registered_)
+            ++server_.refused_;
         return false;
     }
 
@@ -218,7 +216,6 @@ private:
 
         registered_ = true;
         log_line(Level::Ok, "#" + std::to_string(number_) + " authenticated");
-        server_.log_online();
         send(Protocol::Type::Welcome);
         return true;
     }
@@ -325,7 +322,9 @@ private:
 
 Server::Server(asio::io_context &io, const ServerConfig &config)
     : acceptor_(io, tcp::endpoint(asio::ip::make_address(config.bind), config.port)),
-      max_per_ip_(config.max_per_ip)
+      max_connections_(config.max_connections),
+      max_per_ip_(config.max_per_ip),
+      rate_limit_(config.rate_limit)
 {
 }
 
@@ -345,8 +344,9 @@ asio::awaitable<void> Server::run()
             continue;
         }
 
-        if (sessions_.size() >= MAX_SESSIONS)
+        if (sessions_.size() >= max_connections_)
         {
+            ++refused_;
             log_line(Level::Warn, "connection refused (server full)");
             continue;
         }
@@ -357,6 +357,7 @@ asio::awaitable<void> Server::run()
         const asio::ip::address address = endpoint.address();
         if (max_per_ip_ != 0 && addresses_.count(address) >= max_per_ip_)
         {
+            ++refused_;
             log_line(Level::Warn, "connection refused (too many from one address)");
             continue;
         }
@@ -371,9 +372,14 @@ asio::awaitable<void> Server::run()
     }
 }
 
-void Server::log_online() const
+void Server::fill(DashboardInfo &info) const
 {
-    log_line(Level::Info, "users online: " + std::to_string(online_.size()));
+    info.max_connections = max_connections_;
+    info.max_per_ip = max_per_ip_;
+    info.max_rate = rate_limit_;
+    info.connections = sessions_.size();
+    info.online = online_.size();
+    info.refused = refused_;
 }
 
 void Server::stop()

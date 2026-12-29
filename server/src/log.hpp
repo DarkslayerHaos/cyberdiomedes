@@ -6,6 +6,8 @@
 #define DIOMEDES_SERVER_LOG_HPP
 
 #include <chrono>
+#include <deque>
+#include <sstream>
 #include <ctime>
 #include <iomanip>
 #include <iostream>
@@ -43,17 +45,50 @@ inline bool log_colors()
     return enabled;
 }
 
+inline const char *level_color(Level level)
+{
+    static constexpr const char *COLORS[] = {"\033[32m", "\033[36m", "\033[33m", "\033[31m"};
+    return COLORS[static_cast<std::size_t>(level)];
+}
+
+struct Event
+{
+    Level level;
+    std::string text; // "HH:MM:SS [ OK ] message", without colors
+};
+
+/** The last events, kept only in memory. */
+inline std::deque<Event> &recent_events()
+{
+    static std::deque<Event> events;
+    return events;
+}
+
+/** Set while the panel is on screen, so lines are not printed directly. */
+inline bool &log_to_panel()
+{
+    static bool panel = false;
+    return panel;
+}
+
 inline void log_line(Level level, const std::string &message)
 {
     static constexpr const char *TAGS[] = {"[ OK ]", "[INFO]", "[WARN]", "[FAIL]"};
-    static constexpr const char *COLORS[] = {"\033[32m", "\033[36m", "\033[33m", "\033[31m"};
 
-    const auto index = static_cast<std::size_t>(level);
+    const char *tag = TAGS[static_cast<std::size_t>(level)];
     const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::ostringstream time;
     // std::localtime is acceptable here: the server runs on a single thread.
-    std::cout << std::put_time(std::localtime(&now), "%H:%M:%S") << "  "
-              << (log_colors() ? COLORS[index] : "") << TAGS[index]
-              << (log_colors() ? "\033[0m" : "") << "  " << message << std::endl;
+    time << std::put_time(std::localtime(&now), "%H:%M:%S");
+
+    auto &events = recent_events();
+    events.push_back({level, time.str() + " " + tag + " " + message});
+    if (events.size() > 100)
+        events.pop_front();
+
+    if (!log_to_panel())
+        std::cout << time.str() << "  " << (log_colors() ? level_color(level) : "") << tag
+                  << (log_colors() ? "\033[0m" : "") << "  " << message << std::endl;
 }
 
 #endif

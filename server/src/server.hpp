@@ -13,6 +13,7 @@
 #include <set>
 
 #include "config.hpp"
+#include "dashboard.hpp"
 #include "protocol.hpp"
 
 using ClientId = std::array<unsigned char, Protocol::ID_SIZE>;
@@ -27,13 +28,17 @@ public:
     /** Accepts connections until stop() is called. */
     asio::awaitable<void> run();
     void stop();
-    void log_online() const;
+    /** Fills the counters and limits shown on the panel. */
+    void fill(DashboardInfo &info) const;
 
 private:
     friend class Session;
 
     asio::ip::tcp::acceptor acceptor_;
+    std::size_t max_connections_;
     std::size_t max_per_ip_;
+    int rate_limit_;
+    std::size_t refused_ = 0;
     std::multiset<asio::ip::address> addresses_; // memory only, never logged
     std::size_t next_number_ = 1;
     std::map<ClientId, std::shared_ptr<Session>> online_;

@@ -2,12 +2,15 @@
  * @file main.cpp
  * @brief Entry point of the Cyber Diomedes relay server.
  */
+#include <chrono>
 #include <csignal>
+#include <functional>
 #include <filesystem>
 #include <iostream>
 
 #include "banner.hpp"
 #include "src/config.hpp"
+#include "src/dashboard.hpp"
 #include "src/log.hpp"
 #include "src/server.hpp"
 
@@ -22,6 +25,23 @@ int main(int, char *argv[])
         asio::io_context io(1);
         Server server(io, config);
 
+        // Redraws the panel every second.
+        asio::steady_timer refresh(io);
+        const auto started = std::chrono::steady_clock::now();
+        std::function<void()> redraw = [&]
+        {
+            DashboardInfo info;
+            server.fill(info);
+            info.bind = config.bind + ":" + std::to_string(config.port);
+            info.uptime = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started);
+            Dashboard::draw(info);
+            refresh.expires_after(std::chrono::seconds(1));
+            refresh.async_wait([&](const asio::error_code &error)
+                               {
+                                   if (!error)
+                                       redraw(); });
+        };
+
         asio::signal_set signals(io, SIGINT, SIGTERM);
         signals.async_wait([&](const asio::error_code &error, int)
                            {
@@ -29,20 +49,26 @@ int main(int, char *argv[])
                                {
                                    log_line(Level::Info, "shutting down");
                                    server.stop();
+                                   refresh.cancel();
+                                   Dashboard::close();
+                                   log_to_panel() = false;
                                } });
 
-#ifdef _WIN32
-        SetConsoleOutputCP(CP_UTF8); // the banner uses UTF-8 characters
-#endif
         std::cout << Banner::text("relay server")
                   << "  end-to-end encrypted | no logs on disk | Ctrl+C to stop\n\n";
         log_line(Level::Ok, "listening on " + config.bind + ":" + std::to_string(config.port));
 
         asio::co_spawn(io, server.run(), asio::detached);
+        Dashboard::open();
+        log_to_panel() = Dashboard::active();
+        if (Dashboard::active())
+            redraw();
         io.run();
+        Dashboard::close();
     }
     catch (const std::exception &error)
     {
+        Dashboard::close();
         std::cerr << "Fatal: " << error.what() << '\n';
         return 1;
     }

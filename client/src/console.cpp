@@ -525,6 +525,7 @@ namespace Console
     {
 #ifdef _WIN32
         SetConsoleOutputCP(CP_UTF8);
+        SetConsoleTitleA("Cyber Diomedes");
         HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
         DWORD mode = 0;
         colors = GetConsoleMode(output, &mode) &&

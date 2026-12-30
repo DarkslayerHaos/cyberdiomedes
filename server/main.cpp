@@ -19,6 +19,9 @@ int main(int, char *argv[])
 {
     try
     {
+#ifdef _WIN32
+        SetConsoleTitleA("Cyber Diomedes - Server");
+#endif
         // server.ini lives next to the executable.
         const auto directory = std::filesystem::absolute(argv[0]).parent_path();
         const ServerConfig config = load_config(directory / "server.ini");
@@ -58,7 +61,7 @@ int main(int, char *argv[])
                                    log_to_panel() = false;
                                } });
 
-        std::cout << Banner::text("relay server")
+        std::cout << Banner::text("Relay server")
                   << "  end-to-end encrypted | no logs on disk | Ctrl+C to stop\n\n";
         log_line(Level::Ok, "listening on " + config.bind + ":" + std::to_string(config.port));
 

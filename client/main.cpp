@@ -698,7 +698,7 @@ int main(int, char *argv[])
         std::string host = "127.0.0.1", port = "5000", expected;
         load_config(std::filesystem::absolute(argv[0]).parent_path() / "client.ini", host, port, expected);
 
-        std::cout << Banner::text("client") << "  end-to-end encrypted | no chat history\n\n";
+        std::cout << Banner::text("Client") << "  end-to-end encrypted | no chat history\n\n";
 
         std::string name;
         do
@@ -719,8 +719,23 @@ int main(int, char *argv[])
         SSL_CTX_set_min_proto_version(tls.native_handle(), TLS1_3_VERSION);
         Stream socket(io, tls);
         tcp::resolver resolver(io);
-        asio::connect(socket.lowest_layer(), resolver.resolve(host, port));
-        socket.handshake(asio::ssl::stream_base::client);
+        asio::error_code error;
+        const auto endpoints = resolver.resolve(host, port, error);
+        if (!error)
+            asio::connect(socket.lowest_layer(), endpoints, error);
+        if (error)
+        {
+            std::cerr << "Could not reach the server at " << host << ":" << port << ".\n"
+                      << "Check that it is running and that client.ini is correct.\n";
+            return 1;
+        }
+        socket.handshake(asio::ssl::stream_base::client, error);
+        if (error)
+        {
+            std::cerr << "Could not open a secure connection to " << host << ":" << port << ".\n"
+                      << "The server may be running a different version.\n";
+            return 1;
+        }
 
         const std::unique_ptr<X509, decltype(&X509_free)> certificate(
             SSL_get1_peer_certificate(socket.native_handle()), &X509_free);

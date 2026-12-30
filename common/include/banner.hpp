@@ -10,7 +10,7 @@
 namespace Banner
 {
     inline constexpr const char *AUTHOR = "https://github.com/DarkslayerHaos"; // change the credits here
-    inline constexpr const char *APP_VERSION = "0.1";
+    inline constexpr const char *APP_VERSION = "0.2";
 
     inline constexpr const char *ART = R"(
 ▄▀▀▀ ▄  ▄ █▄▄   ▄▄  ▄ ▄▄ █▀▀▄ ▀  ▄▄  ▄▄▄▄   ▄▄   ▄▄█  ▄▄   ▄▄▄ 

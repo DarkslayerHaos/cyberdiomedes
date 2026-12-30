@@ -156,7 +156,7 @@ namespace Dashboard
 
         // Header: the banner if it fits, otherwise a single title line.
         std::vector<std::string> header;
-        std::istringstream banner(Banner::text("relay server"));
+        std::istringstream banner(Banner::text("Relay server"));
         std::size_t widest = 0;
         for (std::string line; std::getline(banner, line);)
         {
@@ -166,7 +166,7 @@ namespace Dashboard
             header.push_back(line);
         }
         if (widest > columns || header.size() + server.size() + 4 > rows)
-            header = {std::string("CyberDiomedes relay server v") + Banner::APP_VERSION + " | by " + Banner::AUTHOR};
+            header = {std::string("Cyber Diomedes Relay server v") + Banner::APP_VERSION + " | by " + Banner::AUTHOR};
         // Two lines of 16 bytes each, so that it fits in narrow windows.
         // if (info.fingerprint.size() > 48)
         // {

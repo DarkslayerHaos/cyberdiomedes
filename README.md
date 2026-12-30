@@ -40,7 +40,7 @@ Session keys are wiped when the chat ends.
 | Key derivation | HKDF-SHA512 (OpenSSL) |
 | Messages and profile | XChaCha20-Poly1305 (libsodium) |
 | Password hashing | Argon2id (libsodium) |
-| Transport | TLS 1.3 (OpenSSL) |
+| Transport | TLS 1.3, ML-DSA-87 certificate, X25519MLKEM768 key exchange (OpenSSL) |
 
 ## Requirements
 

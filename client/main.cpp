@@ -729,9 +729,8 @@ int main(int, char *argv[])
         {
             std::cerr << (expected.empty() ? "No fingerprint in client.ini.\n"
                                            : "WARNING: the server certificate does not match client.ini.\n")
-                      << "The server sent:\n  " << received
-                      << "\nCompare it with the one its owner gave you before adding it to client.ini.\n"
-                      << "No application data or login credentials were sent..\n";
+                      << "Ask the server owner for the correct fingerprint.\n"
+                      << "No application data or login credentials were sent.\n";
             return 1;
         }
 

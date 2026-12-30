@@ -21,6 +21,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <openssl/ssl.h>
 
 #include "protocol.hpp"
 #include "banner.hpp"
@@ -186,8 +187,8 @@ namespace
         Link &link;
         Profile &profile;
         std::string nick;
-        std::atomic<bool> &chatting;   // read by the input thread
-        Bytes peer, calling; // IDs; empty when unused
+        std::atomic<bool> &chatting; // read by the input thread
+        Bytes peer, calling;         // IDs; empty when unused
         std::vector<std::string> queried;
         std::map<std::string, bool> online{}; // contacts, by nick
         bool show_list = false;
@@ -209,7 +210,7 @@ namespace
             for (const Pending &item : pending)
                 rows.push_back({"[" + std::to_string(item.number) + "] " +
                                     (name_of(item.id) != Identity::to_hex(item.id.data()) ? name_of(item.id)
-                                                                                           : "? " + item.claimed),
+                                                                                          : "? " + item.claimed),
                                 'y'});
             const std::string id = Identity::to_hex(my_id().data());
             Console::set_sidebar("│ " + nick + " │ " + server + " │ ID " + id, rows);
@@ -231,7 +232,7 @@ namespace
                 link.send(Type::Query, ids);
         }
         E2E::Session session{};
-        E2E::Offer offer{};  // our pending request
+        E2E::Offer offer{}; // our pending request
         std::vector<Pending> pending{};
         int next_number = 1;
 
@@ -464,7 +465,7 @@ namespace
             }
             else if (word == "/block" || word == "/unblock")
             {
-                const Bytes id = !rest.empty() ? pick(rest)
+                const Bytes id = !rest.empty()                             ? pick(rest)
                                  : word == "/block" && pending.size() == 1 ? pending.front().id
                                                                            : Bytes{};
                 if (id.empty())
@@ -616,21 +617,30 @@ namespace
         }
     };
 
+    bool update_contacts(Chat &chat)
+    {
+        try
+        {
+            chat.query();
+            chat.refresh();
+            return true;
+        }
+        catch (const std::exception &)
+        {
+            return false;
+        }
+    }
+
     /** Keeps the online marks up to date. */
     asio::awaitable<void> contacts_loop(Chat &chat)
     {
         asio::steady_timer timer(chat.link.stream.get_executor());
+
         for (;;)
         {
-            try
-            {
-                chat.query();
-                chat.refresh();
-            }
-            catch (const std::exception &)
-            {
+            if (!update_contacts(chat))
                 co_return; // receive_loop reports the disconnection
-            }
+
             timer.expires_after(std::chrono::seconds(5));
             co_await timer.async_wait(asio::use_awaitable);
         }
@@ -721,7 +731,7 @@ int main(int, char *argv[])
                                            : "WARNING: the server certificate does not match client.ini.\n")
                       << "The server sent:\n  " << received
                       << "\nCompare it with the one its owner gave you before adding it to client.ini.\n"
-                      << "Nothing was sent to this server.\n";
+                      << "No application data or login credentials were sent..\n";
             return 1;
         }
 

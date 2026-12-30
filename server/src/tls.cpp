@@ -23,32 +23,51 @@ namespace
     /** Self-signed certificate. Clients trust it by its fingerprint only. */
     void create(const std::filesystem::path &certificate_path, const std::filesystem::path &key_path)
     {
-        Key key(EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "P-256"), &EVP_PKEY_free);
+        Key key(EVP_PKEY_Q_keygen(nullptr, nullptr, "ML-DSA-87"), &EVP_PKEY_free);
         Certificate certificate(X509_new(), &X509_free);
+        using Name = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>;
+        Name name(X509_NAME_new(), &X509_NAME_free);
+
         unsigned int serial = 0;
-        if (!key || !certificate || RAND_bytes(reinterpret_cast<unsigned char *>(&serial), sizeof(serial)) != 1)
+
+        if (!key || !certificate || !name ||
+            RAND_bytes(reinterpret_cast<unsigned char *>(&serial), sizeof(serial)) != 1)
             throw std::runtime_error("could not create the TLS key");
 
-        X509_set_version(certificate.get(), 2);
-        ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), static_cast<long>(serial >> 1));
-        X509_gmtime_adj(X509_getm_notBefore(certificate.get()), 0);
-        X509_time_adj_ex(X509_getm_notAfter(certificate.get()), 3650, 0, nullptr);
-        X509_set_pubkey(certificate.get(), key.get());
-        X509_NAME *name = X509_get_subject_name(certificate.get());
-        X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
-                                   reinterpret_cast<const unsigned char *>("diomedes"), -1, -1, 0);
-        X509_set_issuer_name(certificate.get(), name);
-        if (X509_sign(certificate.get(), key.get(), EVP_sha256()) == 0)
+        if (X509_set_version(certificate.get(), 2) != 1 ||
+            ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), static_cast<long>(serial >> 1)) != 1 ||
+            !X509_gmtime_adj(X509_getm_notBefore(certificate.get()), 0) ||
+            !X509_time_adj_ex(X509_getm_notAfter(certificate.get()), 3650, 0, nullptr) ||
+            X509_set_pubkey(certificate.get(), key.get()) != 1)
+            throw std::runtime_error("could not configure the certificate");
+
+        if (X509_NAME_add_entry_by_txt(
+                name.get(), "CN", MBSTRING_ASC,
+                reinterpret_cast<const unsigned char *>("diomedes"),
+                -1, -1, 0) != 1)
+            throw std::runtime_error("could not set certificate CN");
+
+        if (X509_set_subject_name(certificate.get(), name.get()) != 1 ||
+            X509_set_issuer_name(certificate.get(), name.get()) != 1)
+            throw std::runtime_error("could not set certificate name");
+
+        if (X509_sign(certificate.get(), key.get(), nullptr) <= 0)
             throw std::runtime_error("could not sign the certificate");
 
         const File key_file = open_file(key_path, "wb");
         if (PEM_write_bio_PrivateKey(key_file.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr) != 1)
             throw std::runtime_error("could not write server.key");
-        std::filesystem::permissions(key_path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+
+        std::filesystem::permissions(
+            key_path,
+            std::filesystem::perms::owner_read |
+                std::filesystem::perms::owner_write);
+
         const File certificate_file = open_file(certificate_path, "wb");
         if (PEM_write_bio_X509(certificate_file.get(), certificate.get()) != 1)
             throw std::runtime_error("could not write server.crt");
     }
+
 }
 
 std::string setup_tls(asio::ssl::context &context, const std::filesystem::path &directory)

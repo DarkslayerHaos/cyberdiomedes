@@ -10,7 +10,7 @@ ifeq ($(OS),Windows_NT)
     CXXFLAGS += -D_WIN32_WINNT=0x0A00 -DSODIUM_STATIC
     CXXFLAGS += -ffunction-sections -fdata-sections
     LDFLAGS = -static -Wl,--gc-sections,--strip-all
-    LIBS = -lsodium -lssl -lcrypto -lws2_32 -lmswsock -lcrypt32 -lpsapi
+    LIBS = -lsodium -lssl -lcrypto -lws2_32 -lmswsock -lcrypt32 -lpsapi -lbcrypt
 else
     SERVER = diomedes-server
     CLIENT = diomedes-client

@@ -74,13 +74,20 @@ On first use, the client asks for a password and creates your profile. Share you
 | `/remove <nick>` | Delete a contact |
 | `/contacts` | List contacts and who is online |
 | `/chat <nick\|id>` | Ask someone to chat |
-| `/accept`, `/deny` | Answer a request |
+| `/requests` | List pending chat requests |
+| `/accept [n\|nick\|id]` | Accept a request |
+| `/deny [n\|nick\|id]` | Decline a request |
+| `/cancel` | Stop waiting for an answer |
 | `/leave` | Leave the current chat |
-| `/block [nick\|id]` | Ignore someone |
+| `/block [n\|nick\|id]` | Ignore someone |
 | `/unblock <nick\|id>` | Undo a block |
 | `/private on\|off` | Accept requests from contacts only |
 | `/help` | List commands |
 | `/quit` | Exit |
+
+`n` is the number shown in `/requests` and `nick` is one of your contacts. The argument can be omitted when there is only one pending request. Up to 20 requests can be pending.
+
+The client runs full screen. Use the arrow keys, `Home`, `End` and `Delete` to edit, and `PageUp`/`PageDown` to scroll the chat. Messages are cleared when the chat ends.
 
 ## Configuration
 
@@ -89,9 +96,14 @@ Both files are created next to the executable on first run.
 `server.ini`:
 
 ```ini
+[network]
 bind = 127.0.0.1
 port = 5000
+
+[limits]
+max_connections = 256
 max_per_ip = 2
+rate_limit = 50
 ```
 
 Use `bind = 0.0.0.0` on a LAN or VPS. `max_per_ip = 0` disables the per-address limit.

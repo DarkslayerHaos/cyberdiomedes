@@ -7,6 +7,7 @@
 #include <asio.hpp>
 #include <algorithm>
 #include <array>
+#include <map>
 #include <atomic>
 #include <sodium.h>
 #include <charconv>
@@ -99,7 +100,18 @@ namespace
         Accept = 2,
         Deny = 3,
         Text = 4,
-        Leave = 5
+        Leave = 5,
+        Cancel = 6 // the caller gave up, or an accept arrived too late
+    };
+
+    constexpr std::size_t MAX_PENDING = 20;
+
+    /** A verified chat request waiting for /accept or /deny. */
+    struct Pending
+    {
+        int number; // does not change while the request is listed
+        Bytes id, request;
+        std::string claimed; // nick the sender uses for itself, unverified
     };
 
     /** Chat state. Every member is used only by the network thread. */
@@ -109,11 +121,53 @@ namespace
         Profile &profile;
         std::string nick;
         std::atomic<bool> &chatting;   // read by the input thread
-        Bytes peer, calling, incoming; // IDs; empty when unused
+        Bytes peer, calling; // IDs; empty when unused
         std::vector<std::string> queried;
+        std::map<std::string, bool> online{}; // contacts, by nick
+        bool show_list = false;
+        std::string server{};
+
+        /** Redraws the side panel: contacts and pending requests. */
+        void refresh()
+        {
+            std::vector<Console::Row> rows;
+            for (const auto &[name, id] : profile.contacts)
+            {
+                const bool on = online.count(name) && online.at(name);
+                rows.push_back({(on ? "● " : "○ ") + name, on ? 'g' : 'd'});
+            }
+            if (rows.empty())
+                rows.push_back({"use /add <nick> <id>", 'd'});
+            if (!pending.empty())
+                rows.push_back({"REQUESTS", 't'});
+            for (const Pending &item : pending)
+                rows.push_back({"[" + std::to_string(item.number) + "] " +
+                                    (name_of(item.id) != Identity::to_hex(item.id.data()) ? name_of(item.id)
+                                                                                           : "? " + item.claimed),
+                                'y'});
+            const std::string id = Identity::to_hex(my_id().data());
+            Console::set_sidebar("│ " + nick + " │ " + server + " │ ID " + id, rows);
+        }
+
+        /** Asks the server which contacts are online. */
+        void query()
+        {
+            Bytes ids;
+            queried.clear();
+            for (const auto &[name, id] : profile.contacts)
+            {
+                if (queried.size() == Protocol::MAX_QUERY_IDS)
+                    break;
+                queried.push_back(name);
+                ids.insert(ids.end(), id.begin(), id.end());
+            }
+            if (!queried.empty())
+                send_frame(socket, Type::Query, ids);
+        }
         E2E::Session session{};
         E2E::Offer offer{};  // our pending request
-        Bytes request{};     // their pending request
+        std::vector<Pending> pending{};
+        int next_number = 1;
 
         Bytes my_id() const { return Identity::make_id(Identity::public_bytes(profile.key)); }
 
@@ -159,6 +213,58 @@ namespace
             Console::message(own ? "you" : other, width, text, own);
         }
 
+        std::vector<Pending>::iterator find_pending(const Bytes &id)
+        {
+            return std::find_if(pending.begin(), pending.end(), [&id](const Pending &item)
+                                { return item.id == id; });
+        }
+
+        void drop_pending(const Bytes &id)
+        {
+            if (const auto found = find_pending(id); found != pending.end())
+                pending.erase(found);
+            if (pending.empty())
+                next_number = 1;
+        }
+
+        std::string describe(const Pending &item) const
+        {
+            const bool known = name_of(item.id) != Identity::to_hex(item.id.data());
+            const std::string who = known ? name_of(item.id) : "unknown, calls itself \"" + item.claimed + "\"";
+            return "[" + std::to_string(item.number) + "] " + who + "\n    ID " + Identity::to_hex(item.id.data());
+        }
+
+        void list_requests() const
+        {
+            if (pending.empty())
+                Console::print("[*] No pending requests.");
+            for (const Pending &item : pending)
+                Console::print(describe(item));
+        }
+
+        /** Request number, contact nick or full ID. Empty if nothing matches. */
+        Bytes pick(const std::string &text) const
+        {
+            if (!text.empty() && text.size() <= 4 && text.find_first_not_of("0123456789") == std::string::npos)
+            {
+                for (const Pending &item : pending)
+                    if (item.number == std::stoi(text))
+                        return item.id;
+            }
+            const auto found = profile.contacts.find(text);
+            return found != profile.contacts.end() ? found->second : Identity::from_hex(text);
+        }
+
+        /** Tells the person we were calling that we gave up. */
+        void cancel_call()
+        {
+            if (calling.empty())
+                return;
+            transmit(calling, Kind::Cancel);
+            calling.clear();
+            offer = {};
+        }
+
         void command(const std::string &line)
         {
             const auto space = line.find(' ');
@@ -173,9 +279,12 @@ namespace
                                "/remove <nick>      delete a contact\n"
                                "/contacts           list contacts and who is online\n"
                                "/chat <nick|id>     ask someone to chat\n"
-                               "/accept, /deny      answer a request\n"
+                               "/requests           list pending chat requests\n"
+                               "/accept [n|nick|id] accept a request\n"
+                               "/deny [n|nick|id]   decline a request\n"
+                               "/cancel             stop waiting for an answer\n"
                                "/leave              leave the chat\n"
-                               "/block [nick|id]    ignore someone (no argument: current request)\n"
+                               "/block [n|nick|id]  ignore someone\n"
                                "/unblock <nick|id>  undo a block\n"
                                "/private on|off     only contacts can send you requests\n"
                                "/quit               exit");
@@ -211,19 +320,11 @@ namespace
             }
             else if (word == "/contacts")
             {
-                Bytes ids;
-                queried.clear();
-                for (const auto &[name, id] : profile.contacts)
-                {
-                    if (queried.size() == Protocol::MAX_QUERY_IDS)
-                        break;
-                    queried.push_back(name);
-                    ids.insert(ids.end(), id.begin(), id.end());
-                }
-                if (queried.empty())
-                    Console::print("[*] No contacts yet. Use /add.");
-                else
-                    send_frame(socket, Type::Query, ids);
+                if (profile.contacts.empty())
+                    return Console::print("[*] No contacts yet. Use /add.");
+                show_list = !Console::has_sidebar();
+                online.clear();
+                query();
             }
             else if (word == "/chat")
             {
@@ -235,33 +336,57 @@ namespace
                     Console::print("[!] /leave the current chat first.");
                 else
                 {
+                    if (calling != id)
+                        cancel_call();
                     calling = id;
                     offer = E2E::offer(profile.key, my_id(), id, nick);
                     transmit(id, Kind::Request, offer.message);
                     Console::print("[*] Waiting for " + name_of(id) + "...");
                 }
             }
+            else if (word == "/requests")
+                list_requests();
+            else if (word == "/cancel")
+            {
+                if (calling.empty())
+                    Console::print("[!] You are not waiting for anyone.");
+                else
+                {
+                    cancel_call();
+                    Console::print("[*] Request cancelled.");
+                }
+            }
             else if (word == "/accept" || word == "/deny")
             {
-                if (incoming.empty())
-                    Console::print("[!] No pending request.");
+                if (pending.empty())
+                    return Console::print("[!] No pending request.");
+                if (rest.empty() && pending.size() > 1)
+                {
+                    list_requests();
+                    return Console::print("[!] Choose one: " + word + " <number>");
+                }
+                const Bytes id = rest.empty() ? pending.front().id : pick(rest);
+                const auto found = find_pending(id);
+                if (found == pending.end())
+                    Console::print("[!] No request matches. See /requests.");
                 else if (word == "/deny")
                 {
-                    transmit(incoming, Kind::Deny);
-                    incoming.clear();
-                    request.clear();
-                    Console::prompt();
+                    transmit(id, Kind::Deny);
+                    drop_pending(id);
+                    Console::print("[*] Declined " + label(id) + ".");
                 }
                 else if (!peer.empty())
                     Console::print("[!] /leave the current chat first.");
                 else
                 {
-                    transmit(incoming, Kind::Accept, E2E::accept(profile.key, my_id(), incoming, request, session));
-                    request.clear();
-                    offer = {};
-                    set_peer(incoming);
-                    incoming.clear();
+                    const Bytes answer = E2E::accept(profile.key, my_id(), id, found->request, session);
+                    if (calling != id)
+                        cancel_call();
                     calling.clear();
+                    offer = {};
+                    transmit(id, Kind::Accept, answer);
+                    drop_pending(id);
+                    set_peer(id);
                     Console::print("[*] Secure chat started.");
                 }
             }
@@ -273,12 +398,11 @@ namespace
             }
             else if (word == "/block" || word == "/unblock")
             {
-                const auto found = profile.contacts.find(rest);
-                const Bytes id = rest.empty() ? (word == "/block" ? incoming : Bytes{})
-                                 : found != profile.contacts.end() ? found->second
-                                                                   : Identity::from_hex(rest);
+                const Bytes id = !rest.empty() ? pick(rest)
+                                 : word == "/block" && pending.size() == 1 ? pending.front().id
+                                                                           : Bytes{};
                 if (id.empty())
-                    Console::print("[!] Usage: " + word + " <nick|id>");
+                    Console::print("[!] Usage: " + word + " <number|nick|id>");
                 else if (word == "/unblock")
                 {
                     profile.blocked.erase(id);
@@ -293,11 +417,7 @@ namespace
                     {
                         command("/leave");
                     }
-                    if (id == incoming)
-                    {
-                        incoming.clear();
-                        request.clear();
-                    }
+                    drop_pending(id);
                     if (id == calling)
                         calling.clear();
                     Console::print("[*] Blocked " + label(id) + ".");
@@ -329,11 +449,14 @@ namespace
 
             if (type == Type::Status && data.size() == queried.size())
             {
-                std::size_t width = 0;
-                for (const std::string &name : queried)
-                    width = std::max(width, name.size());
                 for (std::size_t i = 0; i < data.size(); ++i)
-                    Console::status(queried[i], width, data[i] != 0);
+                    online[queried[i]] = data[i] != 0;
+                // Without the side panel, /contacts prints the list instead.
+                if (show_list)
+                    for (const auto &[name, state] : online)
+                        Console::print(name + (state ? "  online" : "  offline"));
+                show_list = false;
+                refresh();
                 return;
             }
             if (data.size() < Protocol::ID_SIZE)
@@ -343,15 +466,11 @@ namespace
             if (type == Type::Offline)
             {
                 // Ignore notices about people we are not dealing with.
-                if (from != peer && from != calling && from != incoming)
+                if (from != peer && from != calling && find_pending(from) == pending.end())
                     return;
                 if (from == calling)
                     calling.clear();
-                if (from == incoming)
-                {
-                    incoming.clear();
-                    request.clear();
-                }
+                drop_pending(from);
                 if (from == peer)
                     set_peer({});
                 Console::print("[!] " + name_of(from) + " is offline.");
@@ -368,18 +487,22 @@ namespace
                 const bool known = name_of(from) != Identity::to_hex(from.data());
                 if (profile.contacts_only && !known)
                     return;
-                // Keep one request at a time, so another one cannot replace it.
-                if (!incoming.empty() && incoming != from)
+                const auto found = find_pending(from);
+                if (found == pending.end() && pending.size() >= MAX_PENDING)
                     return transmit(from, Kind::Deny);
                 std::string claimed;
                 if (!E2E::check_offer(content, from, my_id(), claimed))
                     return Console::print("[!] Dropped a chat request with an invalid signature.");
-                incoming = from;
-                request = content;
                 claimed = Console::sanitize(claimed).substr(0, Protocol::ID_SIZE);
-                const std::string who = known ? name_of(from) : "unknown, calls itself \"" + claimed + "\"";
-                Console::print("[?] Chat request from " + who + "\n    ID " + Identity::to_hex(from.data()) +
-                               "\n    /accept, /deny or /block");
+                if (found != pending.end())
+                {
+                    found->request = content; // same person asking again
+                    found->claimed = claimed;
+                    return;
+                }
+                pending.push_back({next_number++, from, content, claimed});
+                Console::print("[?] Chat request " + describe(pending.back()) + "\n    /accept, /deny or /block " +
+                               std::to_string(pending.back().number));
             }
             else if (kind == Kind::Accept && from == calling && peer.empty())
             {
@@ -389,6 +512,21 @@ namespace
                 calling.clear();
                 set_peer(from);
                 Console::print("[*] " + name_of(from) + " accepted. Secure chat started.");
+            }
+            else if (kind == Kind::Accept && from != peer)
+                transmit(from, Kind::Cancel); // too late: we are no longer waiting
+            else if (kind == Kind::Cancel)
+            {
+                if (find_pending(from) != pending.end())
+                {
+                    drop_pending(from);
+                    Console::print("[*] " + label(from) + " cancelled the request.");
+                }
+                else if (from == peer)
+                {
+                    set_peer({});
+                    Console::print("[!] The request had expired. Chat closed.");
+                }
             }
             else if (kind == Kind::Deny && from == calling)
             {
@@ -412,6 +550,26 @@ namespace
         }
     };
 
+    /** Keeps the online marks up to date. */
+    asio::awaitable<void> contacts_loop(Chat &chat)
+    {
+        asio::steady_timer timer(chat.socket.get_executor());
+        for (;;)
+        {
+            try
+            {
+                chat.query();
+                chat.refresh();
+            }
+            catch (const std::exception &)
+            {
+                co_return; // receive_loop reports the disconnection
+            }
+            timer.expires_after(std::chrono::seconds(5));
+            co_await timer.async_wait(asio::use_awaitable);
+        }
+    }
+
     /** Runs on the network thread. */
     asio::awaitable<void> receive_loop(tcp::socket &socket, Chat &chat)
     {
@@ -428,13 +586,15 @@ namespace
                 Bytes body(length);
                 co_await asio::async_read(socket, asio::buffer(body), asio::use_awaitable);
                 chat.receive(body);
+                chat.refresh();
             }
         }
         catch (const std::exception &)
         {
         }
         // The main thread is blocked reading input, so end the process here.
-        Console::print("[!] Disconnected from server.");
+        Console::close_app();
+        std::cout << "[!] Disconnected from server.";
         std::cout << std::endl;
         std::_Exit(1);
     }
@@ -496,13 +656,16 @@ int main(int, char *argv[])
             throw std::runtime_error("login refused (is this profile already online?)");
 
         Console::set_shell_prompt(name);
+        Console::open_app();
         Console::print("[*] Connected. Your ID: " + Identity::to_hex(Identity::make_id(public_key).data()) +
                        "\n[*] Type /help.");
 
         std::atomic<bool> chatting{false};
         Chat chat{socket, profile, name, chatting, {}, {}, {}, {}};
         asio::co_spawn(io, receive_loop(socket, chat), asio::detached);
+        chat.server = host + ":" + port;
         asio::co_spawn(io, ping_loop(socket), asio::detached);
+        asio::co_spawn(io, contacts_loop(chat), asio::detached);
         std::thread network([&io]
                             { io.run(); });
 
@@ -522,6 +685,7 @@ int main(int, char *argv[])
                            try
                            {
                                chat.command(line);
+                               chat.refresh();
                            }
                            catch (const std::exception &error)
                            {
@@ -533,6 +697,7 @@ int main(int, char *argv[])
                    {
                        try
                        {
+                           chat.cancel_call();
                            if (!chat.peer.empty())
                                chat.command("/leave");
                        }
@@ -542,6 +707,7 @@ int main(int, char *argv[])
                        }
                        io.stop(); });
         network.join();
+        Console::close_app();
     }
     catch (const std::exception &error)
     {

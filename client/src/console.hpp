@@ -6,18 +6,30 @@
 #define DIOMEDES_CLIENT_CONSOLE_HPP
 
 #include <string>
+#include <vector>
 
 namespace Console
 {
     void init();
+    /** One line of the side panel. color: 'g' online, 'd' dim, 'y' attention, 't' title. */
+    struct Row
+    {
+        std::string text;
+        char color;
+    };
+    /** Switches to the full-screen app. Does nothing if this is not a terminal. */
+    void open_app();
+    /** Restores the normal screen; nothing from the chat stays in it. */
+    void close_app();
+    /** @return true while the side panel is on screen. */
+    bool has_sidebar();
+    void set_sidebar(const std::string &header, const std::vector<Row> &rows);
     /** Shell prompt outside a chat: diomedes@user:~# */
     void set_shell_prompt(const std::string &user);
     /** Plain "> " prompt while chatting. The peer goes to the window title. */
     void set_chat_prompt(const std::string &peer);
     /** Prints "HH:MM name | text". The width aligns the names. */
     void message(const std::string &name, std::size_t width, const std::string &text, bool own);
-    /** Prints "name | online" or "name | offline" for the contact list. */
-    void status(const std::string &name, std::size_t width, bool online);
     /** Erases the line just typed, so it can be printed again as a message. */
     void erase_input(const std::string &line);
     void prompt();

@@ -13,6 +13,7 @@
 #include "src/dashboard.hpp"
 #include "src/log.hpp"
 #include "src/server.hpp"
+#include "src/tls.hpp"
 
 int main(int, char *argv[])
 {
@@ -23,7 +24,9 @@ int main(int, char *argv[])
         const ServerConfig config = load_config(directory / "server.ini");
 
         asio::io_context io(1);
-        Server server(io, config);
+        asio::ssl::context tls(asio::ssl::context::tls_server);
+        const std::string fingerprint = setup_tls(tls, directory);
+        Server server(io, config, tls);
 
         // Redraws the panel every second.
         asio::steady_timer refresh(io);
@@ -32,6 +35,7 @@ int main(int, char *argv[])
         {
             DashboardInfo info;
             server.fill(info);
+            info.fingerprint = fingerprint;
             info.bind = config.bind + ":" + std::to_string(config.port);
             info.uptime = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started);
             Dashboard::draw(info);
@@ -58,6 +62,7 @@ int main(int, char *argv[])
                   << "  end-to-end encrypted | no logs on disk | Ctrl+C to stop\n\n";
         log_line(Level::Ok, "listening on " + config.bind + ":" + std::to_string(config.port));
 
+        log_line(Level::Info, "fingerprint " + fingerprint);
         asio::co_spawn(io, server.run(), asio::detached);
         Dashboard::open();
         log_to_panel() = Dashboard::active();

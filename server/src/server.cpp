@@ -23,19 +23,19 @@ namespace
 class Session : public std::enable_shared_from_this<Session>
 {
 public:
-    Session(tcp::socket socket, Server &server, std::size_t number, asio::ip::address address)
-        : socket_(std::move(socket)), timer_(socket_.get_executor()), server_(server), number_(number), address_(std::move(address)) {}
+    Session(tcp::socket socket, asio::ssl::context &tls, Server &server, std::size_t number, asio::ip::address address)
+        : stream_(std::move(socket), tls), timer_(stream_.get_executor()), server_(server), number_(number), address_(std::move(address)) {}
 
     void start()
     {
-        asio::co_spawn(socket_.get_executor(), [self = shared_from_this()]()
+        asio::co_spawn(stream_.get_executor(), [self = shared_from_this()]()
                        { return self->run(); }, asio::detached);
     }
 
     void close()
     {
         asio::error_code ignored;
-        socket_.close(ignored);
+        stream_.lowest_layer().close(ignored);
     }
 
 private:
@@ -46,7 +46,18 @@ private:
         std::string reason = "disconnected";
         try
         {
-            co_await read_loop(reason);
+            // The handshake counts against the same limit as the login.
+            arm_timer();
+            asio::error_code error;
+            co_await stream_.async_handshake(asio::ssl::stream_base::server,
+                                             asio::redirect_error(asio::use_awaitable, error));
+            if (error)
+            {
+                reason = "TLS handshake failed";
+                ++server_.refused_;
+            }
+            else
+                co_await read_loop(reason);
         }
         catch (const std::exception &)
         {
@@ -83,7 +94,7 @@ private:
     asio::awaitable<Bytes> read_frame()
     {
         std::array<unsigned char, Protocol::HEADER_SIZE> header{};
-        co_await asio::async_read(socket_, asio::buffer(header), asio::use_awaitable);
+        co_await asio::async_read(stream_, asio::buffer(header), asio::use_awaitable);
 
         const std::size_t length = (std::size_t{header[0]} << 24) | (std::size_t{header[1]} << 16) |
                                    (std::size_t{header[2]} << 8) | std::size_t{header[3]};
@@ -91,7 +102,7 @@ private:
             co_return Bytes{};
 
         Bytes body(length);
-        co_await asio::async_read(socket_, asio::buffer(body), asio::use_awaitable);
+        co_await asio::async_read(stream_, asio::buffer(body), asio::use_awaitable);
         co_return body;
     }
 
@@ -278,7 +289,7 @@ private:
         if (!writing_)
         {
             writing_ = true;
-            asio::co_spawn(socket_.get_executor(), [self = shared_from_this()]()
+            asio::co_spawn(stream_.get_executor(), [self = shared_from_this()]()
                            { return self->write_loop(); }, asio::detached);
         }
     }
@@ -289,7 +300,7 @@ private:
         {
             while (!queue_.empty())
             {
-                co_await asio::async_write(socket_, asio::buffer(queue_.front()), asio::use_awaitable);
+                co_await asio::async_write(stream_, asio::buffer(queue_.front()), asio::use_awaitable);
                 queued_bytes_ -= queue_.front().size();
                 queue_.pop_front();
             }
@@ -303,7 +314,7 @@ private:
             close();
     }
 
-    tcp::socket socket_;
+    asio::ssl::stream<tcp::socket> stream_;
     asio::steady_timer timer_;
     Server &server_;
     std::size_t number_;
@@ -320,8 +331,9 @@ private:
     std::size_t queued_bytes_ = 0;
 };
 
-Server::Server(asio::io_context &io, const ServerConfig &config)
+Server::Server(asio::io_context &io, const ServerConfig &config, asio::ssl::context &tls)
     : acceptor_(io, tcp::endpoint(asio::ip::make_address(config.bind), config.port)),
+      tls_(tls),
       max_connections_(config.max_connections),
       max_per_ip_(config.max_per_ip),
       rate_limit_(config.rate_limit)
@@ -365,7 +377,7 @@ asio::awaitable<void> Server::run()
         const std::size_t number = next_number_++;
         log_line(Level::Info, "#" + std::to_string(number) + " connected");
 
-        auto session = std::make_shared<Session>(std::move(socket), *this, number, address);
+        auto session = std::make_shared<Session>(std::move(socket), tls_, *this, number, address);
         addresses_.insert(address);
         sessions_.emplace(number, session);
         session->start();

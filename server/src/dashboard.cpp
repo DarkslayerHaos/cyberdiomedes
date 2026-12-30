@@ -156,7 +156,7 @@ namespace Dashboard
 
         // Header: the banner if it fits, otherwise a single title line.
         std::vector<std::string> header;
-        std::istringstream banner(Banner::text("Relay server"));
+        std::istringstream banner(Banner::text("relay server"));
         std::size_t widest = 0;
         for (std::string line; std::getline(banner, line);)
         {
@@ -165,8 +165,14 @@ namespace Dashboard
             widest = std::max(widest, width_of(line));
             header.push_back(line);
         }
-        if (widest > columns || header.size() + server.size() + 2 > rows)
-            header = {std::string("CyberDiomedes relay server v") + Banner::APP_VERSION + " | By " + Banner::AUTHOR};
+        if (widest > columns || header.size() + server.size() + 4 > rows)
+            header = {std::string("CyberDiomedes relay server v") + Banner::APP_VERSION + " | by " + Banner::AUTHOR};
+        // Two lines of 16 bytes each, so that it fits in narrow windows.
+        // if (info.fingerprint.size() > 48)
+        // {
+        //     header.push_back("  fingerprint  " + info.fingerprint.substr(0, 47));
+        //     header.push_back("               " + info.fingerprint.substr(48));
+        // }
         header.push_back(""); // space between the credits and the panels
 
         const bool side_by_side = columns >= 80;

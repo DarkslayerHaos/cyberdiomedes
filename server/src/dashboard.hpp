@@ -12,6 +12,7 @@
 struct DashboardInfo
 {
     std::string bind;
+    std::string fingerprint;
     std::size_t max_connections = 0;
     std::size_t max_per_ip = 0;
     int max_rate = 0;

@@ -5,6 +5,8 @@
  * Chats are end-to-end encrypted; see src/session.hpp.
  */
 #include <asio.hpp>
+#include <asio/ssl.hpp>
+#include <deque>
 #include <algorithm>
 #include <array>
 #include <map>
@@ -22,11 +24,13 @@
 
 #include "protocol.hpp"
 #include "banner.hpp"
+#include "fingerprint.hpp"
 #include "src/console.hpp"
 #include "src/profile.hpp"
 #include "src/session.hpp"
 
 using asio::ip::tcp;
+using Stream = asio::ssl::stream<tcp::socket>;
 using Identity::Bytes;
 using Protocol::Type;
 
@@ -41,12 +45,14 @@ namespace
     }
 
     /** Reads client.ini, creating it with defaults if it does not exist. */
-    void load_config(const std::filesystem::path &path, std::string &host, std::string &port)
+    void load_config(const std::filesystem::path &path, std::string &host, std::string &port, std::string &fingerprint)
     {
         if (!std::filesystem::exists(path))
             std::ofstream(path) << "; Cyber Diomedes client settings: server to connect to\n"
                                    "host = 127.0.0.1\n"
-                                   "port = 5000\n";
+                                   "port = 5000\n"
+                                   "; server certificate fingerprint (see fingerprint.txt on the server)\n"
+                                   "fingerprint =\n";
 
         const auto trim = [](std::string text)
         {
@@ -65,22 +71,82 @@ namespace
             const std::string key = trim(line.substr(0, equals));
             if (key == "host")
                 host = trim(line.substr(equals + 1));
+            else if (key == "fingerprint")
+                fingerprint = trim(line.substr(equals + 1));
             else if (key == "port")
                 port = trim(line.substr(equals + 1));
         }
     }
 
-    void send_frame(tcp::socket &socket, Type type, const Bytes &payload = {})
+    Bytes make_frame(Type type, const Bytes &payload)
     {
         const std::size_t length = payload.size() + 1;
         Bytes frame{static_cast<unsigned char>(length >> 24), static_cast<unsigned char>(length >> 16),
                     static_cast<unsigned char>(length >> 8), static_cast<unsigned char>(length),
                     static_cast<unsigned char>(type)};
         frame.insert(frame.end(), payload.begin(), payload.end());
-        asio::write(socket, asio::buffer(frame));
+        return frame;
     }
 
-    Bytes read_frame(tcp::socket &socket)
+    /** Blocking send, used only during login, before the network thread starts. */
+    void send_frame(Stream &stream, Type type, const Bytes &payload = {})
+    {
+        asio::write(stream, asio::buffer(make_frame(type, payload)));
+    }
+
+    /**
+     * Queued writer. A TLS stream must not mix a blocking write with a pending
+     * read, so everything is written asynchronously, one frame at a time.
+     * Used only by the network thread.
+     */
+    struct Link
+    {
+        Stream &stream;
+        asio::io_context &io;
+        std::deque<Bytes> queue{};
+        bool writing = false;
+        bool stopping = false;
+
+        void send(Type type, const Bytes &payload = {})
+        {
+            queue.push_back(make_frame(type, payload));
+            if (!writing)
+            {
+                writing = true;
+                asio::co_spawn(io, write_loop(), asio::detached);
+            }
+        }
+
+        /** Stops the network thread once everything queued has been sent. */
+        void stop_when_sent()
+        {
+            stopping = true;
+            if (!writing)
+                io.stop();
+        }
+
+        asio::awaitable<void> write_loop()
+        {
+            try
+            {
+                while (!queue.empty())
+                {
+                    co_await asio::async_write(stream, asio::buffer(queue.front()), asio::use_awaitable);
+                    queue.pop_front();
+                }
+            }
+            catch (const std::exception &)
+            {
+                asio::error_code ignored;
+                stream.lowest_layer().close(ignored); // receive_loop reports it
+            }
+            writing = false;
+            if (stopping)
+                io.stop();
+        }
+    };
+
+    Bytes read_frame(Stream &socket)
     {
         std::array<unsigned char, Protocol::HEADER_SIZE> header{};
         asio::read(socket, asio::buffer(header));
@@ -117,7 +183,7 @@ namespace
     /** Chat state. Every member is used only by the network thread. */
     struct Chat
     {
-        tcp::socket &socket;
+        Link &link;
         Profile &profile;
         std::string nick;
         std::atomic<bool> &chatting;   // read by the input thread
@@ -162,7 +228,7 @@ namespace
                 ids.insert(ids.end(), id.begin(), id.end());
             }
             if (!queried.empty())
-                send_frame(socket, Type::Query, ids);
+                link.send(Type::Query, ids);
         }
         E2E::Session session{};
         E2E::Offer offer{};  // our pending request
@@ -184,7 +250,7 @@ namespace
             Bytes payload = to;
             payload.push_back(static_cast<unsigned char>(kind));
             payload.insert(payload.end(), data.begin(), data.end());
-            send_frame(socket, Type::Send, payload);
+            link.send(Type::Send, payload);
         }
 
         void set_peer(const Bytes &id)
@@ -553,7 +619,7 @@ namespace
     /** Keeps the online marks up to date. */
     asio::awaitable<void> contacts_loop(Chat &chat)
     {
-        asio::steady_timer timer(chat.socket.get_executor());
+        asio::steady_timer timer(chat.link.stream.get_executor());
         for (;;)
         {
             try
@@ -571,7 +637,7 @@ namespace
     }
 
     /** Runs on the network thread. */
-    asio::awaitable<void> receive_loop(tcp::socket &socket, Chat &chat)
+    asio::awaitable<void> receive_loop(Stream &socket, Chat &chat)
     {
         try
         {
@@ -599,16 +665,14 @@ namespace
         std::_Exit(1);
     }
 
-    asio::awaitable<void> ping_loop(tcp::socket &socket)
+    asio::awaitable<void> ping_loop(Link &link)
     {
-        asio::steady_timer timer(socket.get_executor());
+        asio::steady_timer timer(link.stream.get_executor());
         for (;;)
         {
             timer.expires_after(std::chrono::seconds(20));
             co_await timer.async_wait(asio::use_awaitable);
-            asio::error_code error;
-            const std::array<unsigned char, 5> ping{0, 0, 0, 1, static_cast<unsigned char>(Type::Ping)};
-            asio::write(socket, asio::buffer(ping), error);
+            link.send(Type::Ping);
         }
     }
 }
@@ -621,8 +685,8 @@ int main(int, char *argv[])
         if (sodium_init() < 0)
             throw std::runtime_error("libsodium failed to start");
 
-        std::string host = "127.0.0.1", port = "5000";
-        load_config(std::filesystem::absolute(argv[0]).parent_path() / "client.ini", host, port);
+        std::string host = "127.0.0.1", port = "5000", expected;
+        load_config(std::filesystem::absolute(argv[0]).parent_path() / "client.ini", host, port, expected);
 
         std::cout << Banner::text("client") << "  end-to-end encrypted | no chat history\n\n";
 
@@ -640,9 +704,26 @@ int main(int, char *argv[])
         const Bytes public_key = Identity::public_bytes(profile.key);
 
         asio::io_context io(1);
-        tcp::socket socket(io);
+        // The certificate is self-signed: it is trusted only by its fingerprint.
+        asio::ssl::context tls(asio::ssl::context::tls_client);
+        SSL_CTX_set_min_proto_version(tls.native_handle(), TLS1_3_VERSION);
+        Stream socket(io, tls);
         tcp::resolver resolver(io);
-        asio::connect(socket, resolver.resolve(host, port));
+        asio::connect(socket.lowest_layer(), resolver.resolve(host, port));
+        socket.handshake(asio::ssl::stream_base::client);
+
+        const std::unique_ptr<X509, decltype(&X509_free)> certificate(
+            SSL_get1_peer_certificate(socket.native_handle()), &X509_free);
+        const std::string received = fingerprint_of(certificate.get());
+        if (normalize_fingerprint(expected) != normalize_fingerprint(received))
+        {
+            std::cerr << (expected.empty() ? "No fingerprint in client.ini.\n"
+                                           : "WARNING: the server certificate does not match client.ini.\n")
+                      << "The server sent:\n  " << received
+                      << "\nCompare it with the one its owner gave you before adding it to client.ini.\n"
+                      << "Nothing was sent to this server.\n";
+            return 1;
+        }
 
         Bytes hello{Protocol::VERSION};
         hello.insert(hello.end(), public_key.begin(), public_key.end());
@@ -661,10 +742,11 @@ int main(int, char *argv[])
                        "\n[*] Type /help.");
 
         std::atomic<bool> chatting{false};
-        Chat chat{socket, profile, name, chatting, {}, {}, {}, {}};
+        Link link{socket, io};
+        Chat chat{link, profile, name, chatting, {}, {}, {}, {}};
         asio::co_spawn(io, receive_loop(socket, chat), asio::detached);
         chat.server = host + ":" + port;
-        asio::co_spawn(io, ping_loop(socket), asio::detached);
+        asio::co_spawn(io, ping_loop(link), asio::detached);
         asio::co_spawn(io, contacts_loop(chat), asio::detached);
         std::thread network([&io]
                             { io.run(); });
@@ -693,7 +775,7 @@ int main(int, char *argv[])
                            } });
         }
 
-        asio::post(io, [&io, &chat]
+        asio::post(io, [&link, &chat]
                    {
                        try
                        {
@@ -705,7 +787,7 @@ int main(int, char *argv[])
                        {
                            // The connection is already gone.
                        }
-                       io.stop(); });
+                       link.stop_when_sent(); });
         network.join();
         Console::close_app();
     }

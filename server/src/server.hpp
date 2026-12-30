@@ -6,6 +6,7 @@
 #define DIOMEDES_SERVER_HPP
 
 #include <asio.hpp>
+#include <asio/ssl.hpp>
 #include <array>
 #include <cstddef>
 #include <map>
@@ -23,7 +24,7 @@ class Session;
 class Server
 {
 public:
-    Server(asio::io_context &io, const ServerConfig &config);
+    Server(asio::io_context &io, const ServerConfig &config, asio::ssl::context &tls);
 
     /** Accepts connections until stop() is called. */
     asio::awaitable<void> run();
@@ -35,6 +36,7 @@ private:
     friend class Session;
 
     asio::ip::tcp::acceptor acceptor_;
+    asio::ssl::context &tls_;
     std::size_t max_connections_;
     std::size_t max_per_ip_;
     int rate_limit_;

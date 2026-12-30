@@ -1,4 +1,7 @@
-diomedes-server
-*.exe
-*.ini
-*.bin
+*.key
+*.crt
+fingerprint.txt
+client.ini
+server.ini
+diomedes-client.exe
+diomedes-server.exe

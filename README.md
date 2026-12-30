@@ -13,6 +13,8 @@ The project builds two programs:
 
 Your **ID** is the first 128 bits of the SHA-256 hash of your ML-DSA public key. Nicknames are only labels.
 
+All traffic between client and server goes through TLS 1.3. The server creates a self-signed certificate on first run, and clients trust it only by its SHA-256 fingerprint. TLS hides IDs, nicknames and keys from the network; end-to-end encryption hides messages from the server.
+
 ### Login
 
 1. The client sends its ML-DSA public key.
@@ -38,6 +40,7 @@ Session keys are wiped when the chat ends.
 | Key derivation | HKDF-SHA512 (OpenSSL) |
 | Messages and profile | XChaCha20-Poly1305 (libsodium) |
 | Password hashing | Argon2id (libsodium) |
+| Transport | TLS 1.3 (OpenSSL) |
 
 ## Requirements
 
@@ -113,7 +116,18 @@ Use `bind = 0.0.0.0` on a LAN or VPS. `max_per_ip = 0` disables the per-address 
 ```ini
 host = 127.0.0.1
 port = 5000
+fingerprint = AA:BB:CC:...
 ```
+
+Copy the fingerprint from `fingerprint.txt` or from the server panel. If it is missing or does not match, the client sends nothing and exits.
+
+### Server files
+
+On first run the server creates `server.crt`, `server.key` and `fingerprint.txt` next to the executable. Never share or commit `server.key`. To replace the certificate, delete the three files, restart the server and send the new fingerprint to your users.
+
+### Inviting someone
+
+Send them `diomedes-client` and a `client.ini` with your public host, port and fingerprint, through a channel you trust. They do not need any server file.
 
 ### Testing over the internet with ngrok
 
@@ -135,7 +149,7 @@ There is no password recovery. If you lose the file or the password, you need a 
 ## Security notes
 
 - **Verify IDs.** Encryption only protects you if the ID you added really belongs to that person.
-- **Metadata is visible.** The server, or whoever controls it, can see who talks to whom, when, message sizes and IP addresses.
+- **Metadata is visible.** The server operator can see who talks to whom. A network observer cannot see IDs or content, but still sees IP addresses, timing and packet sizes.
 - **Endpoints matter.** A compromised computer can read messages, and the other person can always copy them.
 - **Not audited.** Do not rely on it for sensitive communication.
 

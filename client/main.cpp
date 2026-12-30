@@ -756,7 +756,8 @@ int main(int, char *argv[])
         const Bytes challenge = read_frame(socket);
         if (static_cast<Type>(challenge[0]) != Type::Challenge || challenge.size() != 1 + Protocol::NONCE_SIZE)
             throw std::runtime_error("the server did not send a challenge (old version?)");
-        send_frame(socket, Type::Auth, Identity::sign(profile.key, Identity::login_message(challenge.data() + 1)));
+        send_frame(socket, Type::Auth,
+           Identity::sign(profile.key, Identity::login_message(received, challenge.data() + 1)));
         if (static_cast<Type>(read_frame(socket)[0]) != Type::Welcome)
             throw std::runtime_error("login refused (is this profile already online?)");
 

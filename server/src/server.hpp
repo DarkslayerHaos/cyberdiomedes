@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <string>
 
 #include "config.hpp"
 #include "dashboard.hpp"
@@ -45,6 +46,7 @@ private:
     std::size_t next_number_ = 1;
     std::map<ClientId, std::shared_ptr<Session>> online_;
     std::map<std::size_t, std::weak_ptr<Session>> sessions_;
+    std::string fingerprint_;
 };
 
 #endif

@@ -1,6 +1,7 @@
 #include "server.hpp"
 #include "log.hpp"
 #include "identity.hpp"
+#include "fingerprint.hpp"
 
 #include <openssl/rand.h>
 
@@ -217,7 +218,7 @@ private:
     {
         if (type != Protocol::Type::Auth || size != Protocol::SIGNATURE_SIZE ||
             !Identity::verify(Identity::from_public(public_key_.data(), public_key_.size()),
-                              Identity::login_message(nonce_.data()), data, size))
+                              Identity::login_message(server_.fingerprint_, nonce_.data()), data, size))
             return fail(Protocol::ErrorCode::AuthFailed, "authentication failed", reason);
 
         const Bytes id = Identity::make_id(public_key_);
@@ -338,6 +339,7 @@ Server::Server(asio::io_context &io, const ServerConfig &config, asio::ssl::cont
       max_per_ip_(config.max_per_ip),
       rate_limit_(config.rate_limit)
 {
+    fingerprint_ = fingerprint_of(SSL_CTX_get0_certificate(tls.native_handle()));
 }
 
 asio::awaitable<void> Server::run()

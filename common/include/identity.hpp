@@ -50,11 +50,12 @@ namespace Identity
         return out;
     }
 
-    /** What the login signature covers: a fixed label plus the server nonce. */
-    inline Bytes login_message(const unsigned char *nonce)
+    /** What the login signature covers: label, server fingerprint and nonce. */
+    inline Bytes login_message(const std::string &server_fingerprint, const unsigned char *nonce)
     {
-        const std::string label = "CyberDiomedes-login-v1";
+        const std::string label = "CyberDiomedes-login-v2";
         Bytes message(label.begin(), label.end());
+        message.insert(message.end(), server_fingerprint.begin(), server_fingerprint.end());
         message.insert(message.end(), nonce, nonce + Protocol::NONCE_SIZE);
         return message;
     }

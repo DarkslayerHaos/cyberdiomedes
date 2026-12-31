@@ -1,4 +1,5 @@
 #include "console.hpp"
+#include "banner.hpp"
 
 #include <algorithm>
 #include <csignal>
@@ -57,7 +58,8 @@ namespace
     bool app = false;
     std::deque<Entry> entries; // memory only
     std::vector<Console::Row> sidebar;
-    std::string header, typed, peer_name;
+    std::string typed, peer_name;
+    Console::Status status;
     std::size_t scroll = 0;
     std::size_t cursor = 0; // byte position inside "typed"
 
@@ -174,19 +176,40 @@ namespace
         return out;
     }
 
+    // Same blue as the logo and the server panel.
+    const std::string BORDER = "\033[38;5;39m", TITLE = "\033[1;96m", RESET = "\033[0m";
+
     std::string top(const std::string &title, std::size_t width)
     {
         const std::string label = wrap(title, width - 5).front();
-        return "╭ " + label + " " + repeat("─", width - 4 - length(label)) + "╮";
+        return BORDER + "╭ " + TITLE + label + RESET + BORDER + " " + repeat("─", width - 4 - length(label)) + "╮" + RESET;
     }
 
-    std::string bottom(std::size_t width) { return "╰" + repeat("─", width - 2) + "╯"; }
+    std::string bottom(std::size_t width) { return BORDER + "╰" + repeat("─", width - 2) + "╯" + RESET; }
+
+    /** A system notice (only you see it): gray text, colored [*]/[!] tag and /commands. */
+    std::string notice(const std::string &line, std::size_t width)
+    {
+        const std::string GRAY = "\033[90m";
+        std::string out = pad(line, width);
+        if (out.rfind("[*]", 0) == 0)
+            return TITLE + "[*]" + RESET + GRAY + out.substr(3) + RESET;
+        if (out.rfind("[!]", 0) == 0)
+            return "\033[1;93m[!]" + RESET + GRAY + out.substr(3) + RESET;
+        const auto start = out.find_first_not_of(' ');
+        if (start != std::string::npos && out[start] == '/')
+        {
+            const auto end = std::min(out.find(' ', start), out.size());
+            out.insert(end, RESET + GRAY).insert(start, "\033[96m");
+        }
+        return GRAY + out + RESET;
+    }
 
     const char *color_of(char color)
     {
         return color == 'g' ? "\033[32m" : color == 'd' ? "\033[90m"
                                        : color == 'y'   ? "\033[33m"
-                                       : color == 't'   ? "\033[1m"
+                                       : color == 't'   ? "\033[1;96m"
                                                         : "";
     }
 
@@ -200,7 +223,7 @@ namespace
             if (entry.name.empty())
             {
                 for (const auto &line : wrap(entry.text, width))
-                    lines.push_back("\033[90m" + pad(line, width) + "\033[0m");
+                    lines.push_back(notice(line, width));
                 continue;
             }
             // Messages in a row from the same author form one block with a
@@ -244,7 +267,9 @@ namespace
         const bool side = columns >= 70;
         const std::size_t left = side ? 28 : 0;
         const std::size_t right = columns - left;
-        const std::size_t height = rows - 6; // lines inside the main boxes
+        // Small windows get a one-line header instead of the top box.
+        const bool full = columns >= 80 && rows >= 16;
+        const std::size_t height = rows - (full ? 9 : 6); // lines inside the main boxes
 
         const auto lines = history(right - 4);
         scroll = std::min(scroll, lines.size() > height ? lines.size() - height : 0);
@@ -255,19 +280,51 @@ namespace
         const auto add = [&screen](const std::string &line)
         { screen += "\033[2K" + line + "\n"; };
 
-        add("\033[1;31mCyberDiomedes\033[0m " + wrap(header, columns - 14).front());
+        if (full)
+        {
+            const std::string gray = "\033[90m";
+            const std::size_t inner = columns - 4, note = 14; // width of the right column
+            const auto row = [&](const std::string &label, const std::string &value, const char *color,
+                                 const std::string &extra, const std::string &extra_color)
+            {
+                add(BORDER + "│ " + RESET + gray + pad(label, 9) + RESET + color + pad(value, inner - 9 - note) +
+                    RESET + extra_color + pad(extra, note) + RESET + BORDER + " │" + RESET);
+            };
+            add(top(std::string("CyberDiomedes v") + Banner::APP_VERSION, columns));
+            // USER and SERVER share the first line.
+            add(BORDER + "│ " + RESET + gray + pad("USER", 9) + RESET + TITLE + pad(status.user, 20) + RESET +
+                gray + pad("SERVER", 9) + RESET + pad(status.server, inner - 38 - note) + "\033[32m" +
+                pad("● Connected", note) + RESET + BORDER + " │" + RESET);
+            row("ID", status.id, "", "TLS 1.3 · E2E", gray);
+            add(bottom(columns));
+        }
+        else
+            add(TITLE + "CyberDiomedes" + RESET + " \033[90m" +
+                wrap("│ " + status.user + " │ " + status.server + " │ ID " + status.id, columns - 14).front() + RESET);
+
+        // CONTACTS online/total
+        std::size_t on = 0, total = 0;
+        for (const auto &item : sidebar)
+        {
+            const bool is_on = item.text.rfind("● ", 0) == 0;
+            on += is_on;
+            total += is_on || item.text.rfind("○ ", 0) == 0;
+        }
+        const std::string contacts =
+            total ? "CONTACTS " + std::to_string(on) + "/" + std::to_string(total) : "CONTACTS";
         const std::string title = peer_name.empty() ? "SYSTEM" : peer_name + " · E2E";
-        add((side ? top("CONTACTS", left) : "") + top(title + (scroll ? " · scrolled" : ""), right));
+        add((side ? top(contacts, left) : "") + top(title + (scroll ? " · scrolled" : ""), right));
         for (std::size_t i = 0; i < height; ++i)
         {
             std::string line;
             if (side)
             {
                 const bool used = i < sidebar.size();
-                line = "│" + std::string(used ? color_of(sidebar[i].color) : "") +
-                       pad(used ? " " + sidebar[i].text : "", left - 2) + "\033[0m│";
+                line = BORDER + "│" + RESET + std::string(used ? color_of(sidebar[i].color) : "") +
+                       pad(used ? " " + sidebar[i].text : "", left - 2) + BORDER + "│" + RESET;
             }
-            line += "│ " + (first + i < end ? lines[first + i] : std::string(right - 4, ' ')) + " │";
+            line += BORDER + "│ " + RESET + (first + i < end ? lines[first + i] : std::string(right - 4, ' ')) +
+                    BORDER + " │" + RESET;
             add(line);
         }
         add((side ? bottom(left) : "") + bottom(right));
@@ -280,9 +337,9 @@ namespace
         for (std::size_t skipped = 0; skipped < skip; ++skipped)
             begin = next_position(typed, begin);
         const std::string visible = typed.substr(begin);
-        add("╭" + repeat("─", columns - 2) + "╮");
-        add("│ " + std::string(chatting ? "" : "\033[1;31m") + prompt_text + "\033[0m" +
-            pad(visible, columns - 4 - length(prompt_text)) + " │");
+        add(BORDER + "╭" + repeat("─", columns - 2) + "╮" + RESET);
+        add(BORDER + "│ " + RESET + std::string(chatting ? "" : TITLE) + prompt_text + RESET +
+            pad(visible, columns - 4 - length(prompt_text)) + BORDER + " │" + RESET);
         screen += "\033[2K" + bottom(columns);
         // Put the cursor back after the typed text.
         screen += "\033[" + std::to_string(rows - 1) + ";" +
@@ -462,7 +519,7 @@ namespace
     void draw_prompt()
     {
         if (colors && !chatting)
-            std::cout << "\033[1;31m" << prompt_text << "\033[0m" << std::flush;
+            std::cout << TITLE << prompt_text << "\033[0m" << std::flush;
         else
             std::cout << prompt_text << std::flush;
     }
@@ -512,10 +569,10 @@ namespace Console
         return app && columns >= 71;
     }
 
-    void set_sidebar(const std::string &title, const std::vector<Row> &rows)
+    void set_sidebar(const Status &info, const std::vector<Row> &rows)
     {
         std::lock_guard lock(output_mutex);
-        header = title;
+        status = info;
         sidebar = rows;
         if (app)
             redraw();
@@ -533,6 +590,43 @@ namespace Console
 #endif
     }
 
+    std::string paint(const char *code, const std::string &text)
+    {
+        return colors ? "\033[" + std::string(code) + "m" + text + "\033[0m" : text;
+    }
+
+    std::string field(const std::string &label)
+    {
+        std::string padded = label;
+        padded.resize(std::max<std::size_t>(label.size(), 10), ' ');
+        return "  " + paint("96", "\u25b8") + " " + paint("1", padded) + " " + paint("90", ":") + " ";
+    }
+
+    void welcome()
+    {
+        // One shade of cyan/blue for each line of the logo.
+        const char *shades[] = {"38;5;123", "38;5;81", "38;5;39", "38;5;27"};
+        std::istringstream art(Banner::ART);
+        std::string line;
+        std::size_t shade = 0;
+        std::cout << '\n';
+        while (std::getline(art, line))
+            if (!line.empty() && shade < 4)
+                std::cout << "  " << paint(shades[shade++], line) << '\n';
+
+        std::string rule;
+        for (int i = 0; i < 65; ++i)
+            rule += "\u2500";
+
+        std::cout << "\n  " << paint("1", std::string("Client v") + Banner::APP_VERSION)
+                  << paint("90", std::string("  \u2502  by ") + Banner::AUTHOR) << '\n'
+                  << "  " << paint("32", "\u25cf End-to-end encrypted")
+                  << paint("90", "  \u2502  No logs on disk") << '\n'
+                  << "  " << paint("90", rule) << "\n\n"
+                  << "  " << paint("1;96", "LOGIN")
+                  << paint("90", "  Nick: a-z, 0-9, _ or -, max 16") << "\n\n";
+    }
+
     void set_shell_prompt(const std::string &user)
     {
         std::lock_guard lock(output_mutex);
@@ -546,6 +640,12 @@ namespace Console
             std::cout << "\033]0;Cyber Diomedes\007";
     }
 
+    void rename_peer(const std::string &name)
+    {
+        std::lock_guard lock(output_mutex);
+        peer_name = name;
+    }
+
     void set_chat_prompt(const std::string &peer)
     {
         std::lock_guard lock(output_mutex);
@@ -555,7 +655,7 @@ namespace Console
         chatting = true;
         prompt_text = "> ";
         if (colors)
-            std::cout << "\033]0;Cyber Diomedes - " << peer << "\007";
+            std::cout << "\033]0;Cyber Diomedes - @" << status.user << "\007";
     }
 
     void message(const std::string &name, std::size_t width, const std::string &text, bool own)

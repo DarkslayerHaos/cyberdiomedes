@@ -104,18 +104,19 @@ bool open_profile(Profile &profile, const std::string &nick)
 
     if (!std::filesystem::exists(profile.path))
     {
-        std::cout << "New profile. The password cannot be recovered.\n";
+        std::cout << '\n' << Console::paint("93", "  ! New profile. The password cannot be recovered.") << '\n'
+                  << Console::paint("90", "    Use at least 8 characters.") << "\n\n";
         std::string first, second;
         for (;;)
         {
-            if (!Console::read_password("new password (min 8): ", first) ||
-                !Console::read_password("repeat password: ", second))
+            if (!Console::read_password(Console::field("new password"), first) ||
+                !Console::read_password(Console::field("repeat password"), second))
                 return false;
 
             if (first.size() < 8)
-                std::cout << "Too short: use at least 8 characters.\n";
+                std::cout << Console::paint("91", "  x Too short: use at least 8 characters.") << '\n';
             else if (first != second)
-                std::cout << "Passwords do not match, try again.\n";
+                std::cout << Console::paint("91", "  x Passwords do not match, try again.") << '\n';
             else
                 break;
         }
@@ -138,7 +139,7 @@ bool open_profile(Profile &profile, const std::string &nick)
         throw std::runtime_error("invalid profile file");
 
     std::string password;
-    if (!Console::read_password("password: ", password))
+    if (!Console::read_password(Console::field("password"), password))
         return false;
     profile.salt.assign(file.begin() + MAGIC.size(), file.begin() + MAGIC.size() + SALT);
     profile.file_key = derive(password, profile.salt);

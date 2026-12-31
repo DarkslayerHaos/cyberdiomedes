@@ -7,6 +7,7 @@
 #include <functional>
 #include <filesystem>
 #include <iostream>
+#include <sstream>
 
 #include "banner.hpp"
 #include "src/config.hpp"
@@ -61,14 +62,17 @@ int main(int, char *argv[])
                                    log_to_panel() = false;
                                } });
 
-        std::cout << Banner::text("Relay server")
-                  << "  end-to-end encrypted | no logs on disk | Ctrl+C to stop\n\n";
-        log_line(Level::Ok, "listening on " + config.bind + ":" + std::to_string(config.port));
-
-        log_line(Level::Info, "fingerprint " + fingerprint);
-        asio::co_spawn(io, server.run(), asio::detached);
         Dashboard::open();
         log_to_panel() = Dashboard::active();
+
+        // Plain text only when there is no panel (output redirected to a file, for example).
+        if (!Dashboard::active())
+            std::cout << Banner::text("Relay server")
+                      << "  end-to-end encrypted | no logs on disk | Ctrl+C to stop\n\n";
+
+        log_line(Level::Ok, "listening on " + config.bind + ":" + std::to_string(config.port));
+        log_line(Level::Info, "fingerprint " + fingerprint);
+        asio::co_spawn(io, server.run(), asio::detached);
         if (Dashboard::active())
             redraw();
         io.run();

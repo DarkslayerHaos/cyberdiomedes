@@ -213,7 +213,7 @@ namespace
                                                                                           : "? " + item.claimed),
                                 'y'});
             const std::string id = Identity::to_hex(my_id().data());
-            Console::set_sidebar("│ " + nick + " │ " + server + " │ ID " + id, rows);
+            Console::set_sidebar({nick, server, id}, rows);
         }
 
         /** Asks the server which contacts are online. */
@@ -370,6 +370,8 @@ namespace
                 {
                     profile.contacts[name] = id;
                     profile.save();
+                    if (!peer.empty())
+                        Console::rename_peer(name_of(peer));
                     Console::print("[*] Contact saved.");
                 }
             }
@@ -381,7 +383,7 @@ namespace
                 {
                     profile.save();
                     if (!peer.empty())
-                        set_peer(Bytes(peer)); // refresh the window title
+                        Console::rename_peer(name_of(peer));
                     Console::print("[*] " + rest + " removed.");
                 }
             }
@@ -698,12 +700,12 @@ int main(int, char *argv[])
         std::string host = "127.0.0.1", port = "5000", expected;
         load_config(std::filesystem::absolute(argv[0]).parent_path() / "client.ini", host, port, expected);
 
-        std::cout << Banner::text("Client") << "  end-to-end encrypted | no chat history\n\n";
+        Console::welcome();
 
         std::string name;
         do
         {
-            std::cout << "nick (a-z, 0-9, _ or -, max 16): " << std::flush;
+            std::cout << Console::field("nick") << std::flush;
             if (!Console::read_line(name))
                 return 0;
         } while (!valid_name(name));
@@ -712,6 +714,9 @@ int main(int, char *argv[])
         if (!open_profile(profile, name))
             return 0;
         const Bytes public_key = Identity::public_bytes(profile.key);
+
+        std::cout << '\n'
+                  << Console::paint("90", "  Connecting to " + host + ":" + port + "...") << std::endl;
 
         asio::io_context io(1);
         // The certificate is self-signed: it is trusted only by its fingerprint.
@@ -733,7 +738,10 @@ int main(int, char *argv[])
         if (error)
         {
             std::cerr << "Could not open a secure connection to " << host << ":" << port << ".\n"
-                      << "The server may be running a different version.\n";
+                      << "Possible causes:\n"
+                      << "  - too many connections from your network (server limit per IP)\n"
+                      << "  - the server is full\n"
+                      << "  - the server is running a different version\n";
             return 1;
         }
 
@@ -757,14 +765,13 @@ int main(int, char *argv[])
         if (static_cast<Type>(challenge[0]) != Type::Challenge || challenge.size() != 1 + Protocol::NONCE_SIZE)
             throw std::runtime_error("the server did not send a challenge (old version?)");
         send_frame(socket, Type::Auth,
-           Identity::sign(profile.key, Identity::login_message(received, challenge.data() + 1)));
+                   Identity::sign(profile.key, Identity::login_message(received, challenge.data() + 1)));
         if (static_cast<Type>(read_frame(socket)[0]) != Type::Welcome)
             throw std::runtime_error("login refused (is this profile already online?)");
 
         Console::set_shell_prompt(name);
         Console::open_app();
-        Console::print("[*] Connected. Your ID: " + Identity::to_hex(Identity::make_id(public_key).data()) +
-                       "\n[*] Type /help.");
+        Console::print("[*] Connected.\n[*] Type /help.");
 
         std::atomic<bool> chatting{false};
         Link link{socket, io};

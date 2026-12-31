@@ -1,8 +1,15 @@
 #include "winuser.h"
 #include "winres.h"
 
-// Define the main icon 
-MAINICON ICON "icon.ico" 
+// Define the main icon
+MAINICON ICON "icon.ico"
+
+#ifdef IS_SERVER
+    #define DIOMEDES_ORIG_NAME "diomedes-server.exe"
+
+#else
+    #define DIOMEDES_ORIG_NAME "diomedes-client.exe"
+#endif
 
 // Version Information
 VS_VERSION_INFO VERSIONINFO
@@ -23,9 +30,11 @@ BEGIN
             VALUE "FileVersion",      "0,2,0,0"
             VALUE "InternalName",     "CyberDiomedes"
             VALUE "LegalCopyright",   "2027 DarkslayerHaos. All rights reserved."
-            VALUE "OriginalFilename", ""
+            VALUE "OriginalFilename", DIOMEDES_ORIG_NAME
             VALUE "ProductName",      "CyberDiomedes"
             VALUE "ProductVersion",   "0,2,0,0"
+            VALUE "Comments",         "https://github.com/DarkslayerHaos/cyberdiomedes"
+            VALUE "Repository",       "https://github.com/DarkslayerHaos/cyberdiomedes"
         END
     END
     BLOCK "VarFileInfo"

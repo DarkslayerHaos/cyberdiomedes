@@ -11,6 +11,12 @@
 namespace Console
 {
     void init();
+    /** Wraps text in an ANSI color code. Plain text if the terminal has no colors. */
+    std::string paint(const char *code, const std::string &text);
+    /** Login field label, for example "  > password   ". */
+    std::string field(const std::string &label);
+    /** Start screen of the client: logo, credits and the login header. */
+    void welcome();
     /** One line of the side panel. color: 'g' online, 'd' dim, 'y' attention, 't' title. */
     struct Row
     {
@@ -23,11 +29,17 @@ namespace Console
     void close_app();
     /** @return true while the side panel is on screen. */
     bool has_sidebar();
-    void set_sidebar(const std::string &header, const std::vector<Row> &rows);
+    /** Data shown in the top box. */
+    struct Status
+    {
+        std::string user, server, id;
+    };
+    void set_sidebar(const Status &status, const std::vector<Row> &rows);
     /** Shell prompt outside a chat: diomedes@user:~# */
     void set_shell_prompt(const std::string &user);
     /** Plain "> " prompt while chatting. The peer goes to the window title. */
     void set_chat_prompt(const std::string &peer);
+    void rename_peer(const std::string &name);
     /** Prints "HH:MM name | text". The width aligns the names. */
     void message(const std::string &name, std::size_t width, const std::string &text, bool own);
     /** Erases the line just typed, so it can be printed again as a message. */

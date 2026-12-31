@@ -19,6 +19,14 @@ namespace Banner
       ▀▀                                                       
 )";
 
+    /** One shade of cyan/blue for each line of the logo (same as the client). */
+    inline constexpr const char *SHADES[] = {"38;5;123", "38;5;81", "38;5;39", "38;5;27"};
+
+    inline std::string paint(const char *code, const std::string &text)
+    {
+        return "\033[" + std::string(code) + "m" + text + "\033[0m";
+    }
+
     /** @param role for example "relay server" or "client" */
     inline std::string text(const std::string &role)
     {

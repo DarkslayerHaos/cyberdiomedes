@@ -99,10 +99,11 @@ namespace
     {
         const std::size_t inner = width - 2;
         std::vector<std::string> lines;
-        lines.push_back("╭ " + title + " " + repeat("─", inner - width_of(title) - 2) + "╮");
+        lines.push_back(Banner::paint("38;5;39", "╭ ") + Banner::paint("1;96", title) +
+                        Banner::paint("38;5;39", " " + repeat("─", inner - width_of(title) - 2) + "╮"));
         for (const auto &row : rows)
-            lines.push_back("│" + fit(" " + row, inner) + "│");
-        lines.push_back("╰" + repeat("─", inner) + "╯");
+            lines.push_back(Banner::paint("38;5;39", "│") + fit(" " + row, inner) + Banner::paint("38;5;39", "│"));
+        lines.push_back(Banner::paint("38;5;39", "╰" + repeat("─", inner) + "╯"));
         return lines;
     }
 }
@@ -165,15 +166,17 @@ namespace Dashboard
             widest = std::max(widest, width_of(line));
             header.push_back(line);
         }
-        if (widest > columns || header.size() + server.size() + 4 > rows)
-            header = {std::string("Cyber Diomedes Relay server v") + Banner::APP_VERSION + " | by " + Banner::AUTHOR};
-        // Two lines of 16 bytes each, so that it fits in narrow windows.
-        // if (info.fingerprint.size() > 48)
-        // {
-        //     header.push_back("  fingerprint  " + info.fingerprint.substr(0, 47));
-        //     header.push_back("               " + info.fingerprint.substr(48));
-        // }
-        header.push_back(""); // space between the credits and the panels
+        const bool logo = widest + 2 <= columns && header.size() + server.size() + 6 <= rows;
+        if (!logo)
+            header = {std::string("  Cyber Diomedes Relay server v") + Banner::APP_VERSION + " | by " + Banner::AUTHOR};
+        else
+        {
+            for (std::size_t i = 0; i < 4; ++i)
+                header[i].insert(0, "  ");
+            header.insert(header.begin(), ""); // espaço acima do logo
+        }
+        header.push_back("  " + repeat("─", std::min<std::size_t>(65, columns - 2)));
+        header.push_back(""); // espaço entre o separador e os painéis
 
         const bool side_by_side = columns >= 80;
         const std::size_t event_width = side_by_side ? columns - 32 : std::max<std::size_t>(columns, 32);
@@ -187,7 +190,9 @@ namespace Dashboard
         const std::string online = " " + std::to_string(info.online) + " online ";
         const std::size_t inner = event_width - 2;
         std::vector<std::string> panel;
-        panel.push_back("╭ EVENTS " + repeat("─", inner - 8 - online.size() - 1) + online + "─╮");
+        panel.push_back(Banner::paint("38;5;39", "╭ ") + Banner::paint("1;96", "EVENTS") +
+                        Banner::paint("38;5;39", " " + repeat("─", inner - 8 - online.size() - 1)) +
+                        Banner::paint("32", online) + Banner::paint("38;5;39", "─╮"));
         for (std::size_t i = 0; i < visible; ++i)
         {
             std::string content(inner, ' ');
@@ -199,15 +204,24 @@ namespace Dashboard
                 if (tag != std::string::npos && tag + 6 <= content.size())
                     content.insert(tag + 6, "\033[0m").insert(tag, level_color(events[first + i].level));
             }
-            panel.push_back("│" + content + "│");
+            panel.push_back(Banner::paint("38;5;39", "│") + content + Banner::paint("38;5;39", "│"));
         }
-        panel.push_back("╰" + repeat("─", inner) + "╯");
+        panel.push_back(Banner::paint("38;5;39", "╰" + repeat("─", inner) + "╯"));
 
         std::string screen = "\033[H";
         const auto add = [&screen](const std::string &line)
         { screen += "\033[2K" + line + "\n"; };
-        for (const auto &line : header)
-            add(fit(line, std::min(columns, width_of(line))));
+        // Logo lines get the gradient, the separator is gray. Colors go in after cutting.
+        for (std::size_t i = 0; i < header.size(); ++i)
+        {
+            const std::string text = fit(header[i], std::min(columns, width_of(header[i])));
+            const char *color = "1";
+            if (i + 2 == header.size())
+                color = "90";
+            else if (logo && i >= 1 && i <= 4)
+                color = Banner::SHADES[i - 1];
+            add(Banner::paint(color, text));
+        }
         if (side_by_side)
             for (std::size_t i = 0; i < panel.size(); ++i)
                 add(server[i] + panel[i]);

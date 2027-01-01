@@ -1,7 +1,8 @@
 /**
  * @file session.hpp
- * @brief End-to-end session: ML-KEM-1024, ML-DSA-87 signatures,
- *        HKDF-SHA512 and XChaCha20-Poly1305.
+ * @brief End-to-end session: hybrid ML-KEM-1024 + X448, ML-DSA-87 signatures,
+ *        HKDF-SHA512 and XChaCha20-Poly1305, with a Double Ratchet:
+ *        a new key for every message, and new ML-KEM and X448 keys as the chat goes back and forth.
  */
 #ifndef DIOMEDES_CLIENT_SESSION_HPP
 #define DIOMEDES_CLIENT_SESSION_HPP
@@ -16,10 +17,17 @@ namespace E2E
     using Identity::Bytes;
     using Identity::Key;
 
+    /** One private key of each kind. Both secrets are always used together. */
+    struct Keys
+    {
+        Key pq{nullptr, &EVP_PKEY_free}; // ML-KEM-1024
+        Key ec{nullptr, &EVP_PKEY_free}; // X448
+    };
+
     /** What we keep from a chat request we sent. */
     struct Offer
     {
-        Key kem{nullptr, &EVP_PKEY_free};
+        Keys kem;
         Bytes message;
     };
 
@@ -27,15 +35,20 @@ namespace E2E
     {
     public:
         ~Session();
-        /** Derives one key per direction from the shared secret. */
-        void start(const Bytes &secret, const Bytes &transcript, bool initiator);
+        /**
+         * Derives the root key and one chain per direction from the shared secret.
+         * The initiator gets the responder's ratchet public key, the responder keeps the private one.
+         */
+        void start(const Bytes &secret, const Bytes &transcript, bool initiator, Keys own, Bytes peer_public);
         void clear();
         Bytes seal(unsigned char kind, const std::string &text);
         /** @return false if forged, altered, repeated or out of order. */
         bool open(unsigned char kind, const Bytes &data, std::string &text);
 
     private:
-        Bytes send_key_, receive_key_;
+        Bytes root_, send_chain_, receive_chain_;
+        Keys own_;          // our ratchet keys, waiting for the peer to use it
+        Bytes peer_public_;                // not empty: it is our turn to ratchet
         std::uint64_t sent_ = 0, received_ = 0;
     };
 

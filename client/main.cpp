@@ -193,6 +193,17 @@ namespace
         std::map<std::string, bool> online{}; // contacts, by nick
         bool show_list = false;
         std::string server{};
+        std::chrono::steady_clock::time_point last_auto_reply{};
+
+        /** At most one automatic reply per second, so others cannot push us over the rate limit. */
+        void auto_reply(const Bytes &to, Kind kind)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last_auto_reply < std::chrono::seconds(1))
+                return;
+            last_auto_reply = now;
+            transmit(to, kind);
+        }
 
         /** Redraws the side panel: contacts and pending requests. */
         void refresh()
@@ -488,7 +499,7 @@ namespace
                     }
                     drop_pending(id);
                     if (id == calling)
-                        calling.clear();
+                        cancel_call(); // also tells them and wipes our temporary keys
                     Console::print("[*] Blocked " + label(id) + ".");
                 }
             }
@@ -538,7 +549,10 @@ namespace
                 if (from != peer && from != calling && find_pending(from) == pending.end())
                     return;
                 if (from == calling)
+                {
                     calling.clear();
+                    offer = {};
+                }
                 drop_pending(from);
                 if (from == peer)
                     set_peer({});
@@ -558,7 +572,7 @@ namespace
                     return;
                 const auto found = find_pending(from);
                 if (found == pending.end() && pending.size() >= MAX_PENDING)
-                    return transmit(from, Kind::Deny);
+                    return auto_reply(from, Kind::Deny);
                 std::string claimed;
                 if (!E2E::check_offer(content, from, my_id(), claimed))
                     return Console::print("[!] Dropped a chat request with an invalid signature.");
@@ -583,7 +597,7 @@ namespace
                 Console::print("[*] " + name_of(from) + " accepted. Secure chat started.");
             }
             else if (kind == Kind::Accept && from != peer)
-                transmit(from, Kind::Cancel); // too late: we are no longer waiting
+                auto_reply(from, Kind::Cancel); // too late...
             else if (kind == Kind::Cancel)
             {
                 if (find_pending(from) != pending.end())
@@ -591,7 +605,7 @@ namespace
                     drop_pending(from);
                     Console::print("[*] " + label(from) + " cancelled the request.");
                 }
-                else if (from == peer)
+                else if (from == peer && !session.heard())
                 {
                     set_peer({});
                     Console::print("[!] The request had expired. Chat closed.");

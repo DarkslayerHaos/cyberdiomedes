@@ -36,7 +36,10 @@ Profile::~Profile() { sodium_memzero(file_key.data(), file_key.size()); }
 
 void Profile::save() const
 {
-    Bytes plain(PRIVATE_KEY);
+    Bytes plain;
+    // Reserve everything first: growing would leave copies of the private key in memory.
+    plain.reserve(PRIVATE_KEY + 64 * (contacts.size() + blocked.size() + 1));
+    plain.resize(PRIVATE_KEY);
     std::size_t size = plain.size();
     if (EVP_PKEY_get_raw_private_key(key.get(), plain.data(), &size) != 1 || size != PRIVATE_KEY)
         throw std::runtime_error("could not export private key");
@@ -76,6 +79,11 @@ void Profile::save() const
     temporary += ".tmp";
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        // Only the owner may read it (matters on Linux). Done while the file is still empty.
+        namespace fs = std::filesystem;
+        std::error_code ignored;
+        fs::permissions(path.parent_path(), fs::perms::owner_all, ignored);
+        fs::permissions(temporary, fs::perms::owner_read | fs::perms::owner_write, ignored);
         out.write(reinterpret_cast<const char *>(file.data()), static_cast<std::streamsize>(file.size()));
         out.flush();
         if (!out)
@@ -104,7 +112,8 @@ bool open_profile(Profile &profile, const std::string &nick)
 
     if (!std::filesystem::exists(profile.path))
     {
-        std::cout << '\n' << Console::paint("93", "  ! New profile. The password cannot be recovered.") << '\n'
+        std::cout << '\n'
+                  << Console::paint("93", "  ! New profile. The password cannot be recovered.") << '\n'
                   << Console::paint("90", "    Use at least 8 characters.") << "\n\n";
         std::string first, second;
         for (;;)

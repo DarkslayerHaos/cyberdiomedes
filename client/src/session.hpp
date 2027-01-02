@@ -41,6 +41,8 @@ namespace E2E
          */
         void start(const Bytes &secret, const Bytes &transcript, bool initiator, Keys own, Bytes peer_public);
         void clear();
+        /** True after the first authenticated message from the peer. */
+        bool heard() const { return received_ != 0; }
         Bytes seal(unsigned char kind, const std::string &text);
         /** @return false if forged, altered, repeated or out of order. */
         bool open(unsigned char kind, const Bytes &data, std::string &text);
@@ -48,7 +50,7 @@ namespace E2E
     private:
         Bytes root_, send_chain_, receive_chain_;
         Keys own_;          // our ratchet keys, waiting for the peer to use it
-        Bytes peer_public_;                // not empty: it is our turn to ratchet
+        Bytes peer_public_; // not empty: it is our turn to ratchet
         std::uint64_t sent_ = 0, received_ = 0;
     };
 

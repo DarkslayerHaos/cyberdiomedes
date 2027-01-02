@@ -166,7 +166,10 @@ There is no password recovery. If you lose the file or the password, you need a 
 ## Security notes
 
 - **Verify IDs.** Encryption only protects you if the ID you added really belongs to that person.
-- **Metadata is visible.** The server operator can see who talks to whom. A network observer cannot see IDs or content, but still sees IP addresses, timing and packet sizes.
+- **Metadata is visible to the server.** It sees IP addresses, connection times, public keys and IDs, who sends to whom, and each packet's type and size. It also sees the nickname sent in chat requests, and your whole contact list, because the client asks every few seconds who is online.
+- **Presence is not private.** Anyone who knows your ID can check whether you are online, even if you blocked them.
+- **Not stored, but not hidden.** The current server writes none of this to disk. A modified server could.
+- **Network observers** cannot see IDs or content, only IP addresses, timing and packet sizes.
 - **Signatures are not hybrid.** Identity relies on ML-DSA-87 alone.
 - **Message sizes are not hidden.** There is no padding, so the server can see how long each message is.
 - **Endpoints matter.** A compromised computer can read messages, and the other person can always copy them.

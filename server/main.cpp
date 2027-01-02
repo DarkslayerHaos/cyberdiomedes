@@ -7,7 +7,6 @@
 #include <functional>
 #include <filesystem>
 #include <iostream>
-#include <sstream>
 
 #include "banner.hpp"
 #include "src/config.hpp"
@@ -59,7 +58,6 @@ int main(int, char *argv[])
                                    server.stop();
                                    refresh.cancel();
                                    Dashboard::close();
-                                   log_to_panel() = false;
                                } });
 
         Dashboard::open();
@@ -71,7 +69,9 @@ int main(int, char *argv[])
                       << "  end-to-end encrypted | no logs on disk | Ctrl+C to stop\n\n";
 
         log_line(Level::Ok, "listening on " + config.bind + ":" + std::to_string(config.port));
-        log_line(Level::Info, "fingerprint " + fingerprint);
+        // The panel does not show it: copy it from fingerprint.txt.
+        if (!Dashboard::active())
+            log_line(Level::Info, "fingerprint " + fingerprint);
         asio::co_spawn(io, server.run(), asio::detached);
         if (Dashboard::active())
             redraw();

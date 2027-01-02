@@ -19,6 +19,7 @@ struct DashboardInfo
     std::size_t connections = 0;
     std::size_t online = 0;
     std::size_t refused = 0;
+    std::size_t packets = 0;
     std::chrono::seconds uptime{0};
 };
 

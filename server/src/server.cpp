@@ -136,6 +136,7 @@ private:
                 window_start = now;
                 frames = 0;
             }
+            ++server_.packets_;
             if (++frames > server_.rate_limit_)
             {
                 send_error(Protocol::ErrorCode::RateLimited);
@@ -394,6 +395,7 @@ void Server::fill(DashboardInfo &info) const
     info.connections = sessions_.size();
     info.online = online_.size();
     info.refused = refused_;
+    info.packets = packets_;
 }
 
 void Server::stop()

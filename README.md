@@ -60,7 +60,7 @@ The design follows the idea of Signal's Double Ratchet, but it is a custom imple
 ## Requirements
 
 - C++20 compiler (developed with `g++` on MSYS2 `ucrt64`)
-- OpenSSL 3.5 or newer
+- OpenSSL 3.5 or newer (developed with 4.1.1 on Windows)
 - libsodium
 - Asio (standalone)
 
@@ -123,7 +123,7 @@ port = 5000
 [limits]
 max_connections = 256
 max_per_ip = 2
-rate_limit = 50
+rate_limit = 20
 ```
 
 Use `bind = 0.0.0.0` on a LAN or VPS. `max_per_ip = 0` disables the per-address limit.
@@ -161,7 +161,7 @@ There is no password recovery. If you lose the file or the password, you need a 
 
 ## Server limits
 
-256 connections, 2 per IP address by default, 50 packets per second per connection, 64 KiB per packet and a 60 second idle timeout. Logs go to the screen only and contain no IDs or IP addresses.
+256 connections, 2 per IP address by default, 20 packets per second per connection, 64 KiB per packet and a 60 second idle timeout. Logs go to the screen only and contain no IDs or IP addresses.
 
 ## Security notes
 

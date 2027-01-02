@@ -41,7 +41,7 @@ namespace
                "; 0 = no limit (use 0 behind ngrok)\n"
                "max_per_ip = 2\n"
                "; packets per second for each connection\n"
-               "rate_limit = 50\n";
+               "rate_limit = 20\n";
         if (!out)
             throw std::runtime_error("could not create " + path.string());
     }
@@ -90,10 +90,6 @@ ServerConfig load_config(const std::filesystem::path &path)
         else if (key == "rate_limit")
         {
             config.rate_limit = static_cast<int>(number(key, value, 20, 200));
-        }
-        else if (key == "log_ip")
-        {
-            // Removed setting, ignored so that old server.ini files still load.
         }
         else
         {

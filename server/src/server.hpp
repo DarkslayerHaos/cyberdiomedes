@@ -42,6 +42,7 @@ private:
     std::size_t max_per_ip_;
     int rate_limit_;
     std::size_t refused_ = 0;
+    std::size_t packets_ = 0; // received since start, for the activity graph
     std::multiset<asio::ip::address> addresses_; // memory only, never logged
     std::size_t next_number_ = 1;
     std::map<ClientId, std::shared_ptr<Session>> online_;

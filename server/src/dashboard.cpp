@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <deque>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -17,6 +18,9 @@
 namespace
 {
     bool enabled = false;
+
+    std::deque<std::size_t> history; // packets in each of the last seconds
+    std::size_t last_packets = 0;
 
     // Widths count UTF-8 code points (every character used here takes one column).
     std::size_t width_of(const std::string &text)
@@ -94,6 +98,20 @@ namespace
         return text;
     }
 
+    /** One bar per second, scaled to the highest value on screen (at least 8). */
+    std::string graph(std::size_t width)
+    {
+        static const char *BARS[] = {"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
+        const std::size_t shown = std::min(width, history.size());
+        std::size_t top = 8;
+        for (std::size_t i = history.size() - shown; i < history.size(); ++i)
+            top = std::max(top, history[i]);
+        std::string out = repeat(BARS[0], width - shown);
+        for (std::size_t i = history.size() - shown; i < history.size(); ++i)
+            out += BARS[(history[i] * 7 + top - 1) / top];
+        return out;
+    }
+
     /** A rounded box with a title. Rows are "label value" pairs. */
     std::vector<std::string> box(const std::string &title, const std::vector<std::string> &rows, std::size_t width)
     {
@@ -141,19 +159,47 @@ namespace Dashboard
         size_of_terminal(columns, rows);
         --columns; // writing in the last column lets "clear" erase it
 
-        std::vector<std::string> server = box("SERVER",
+        // draw() runs once a second.
+        history.push_back(info.packets - last_packets);
+        last_packets = info.packets;
+        if (history.size() > 300)
+            history.pop_front();
+
+        // SERVER, LIVE and ACTIVITY share one row. Narrow windows put ACTIVITY below.
+        const bool wide = columns >= 90;
+        const std::size_t server_width = wide ? 32 : std::max<std::size_t>(columns / 2, 32);
+        const std::size_t live_width = wide ? 28 : server_width;
+        const std::size_t full = wide ? columns : server_width + (columns >= 64 ? live_width : 0);
+        std::vector<std::string> top = box("SERVER",
                                               {"Bind       " + info.bind,
                                                "Max conns  " + std::to_string(info.max_connections),
                                                "Per IP     " + (info.max_per_ip ? std::to_string(info.max_per_ip) : "no limit"),
                                                "Rate       " + std::to_string(info.max_rate) + " msg/s"},
-                                              32);
+                                              server_width);
         const std::vector<std::string> live = box("LIVE",
                                                   {"Uptime     " + clock_text(info.uptime.count()),
                                                    "Conns      " + std::to_string(info.connections) + " / " + std::to_string(info.max_connections),
                                                    "Memory     " + memory_usage(),
                                                    "Refused    " + std::to_string(info.refused)},
-                                                  32);
-        server.insert(server.end(), live.begin(), live.end());
+                                                  live_width);
+        if (columns >= 64)
+            for (std::size_t i = 0; i < top.size(); ++i)
+                top[i] += live[i];
+        else
+            top.insert(top.end(), live.begin(), live.end());
+
+        const std::size_t activity_width = wide ? columns - server_width - live_width : full;
+        const std::size_t bars = activity_width - 4;
+        std::size_t peak = 0;
+        for (std::size_t i = history.size() - std::min(history.size(), bars); i < history.size(); ++i)
+            peak = std::max(peak, history[i]);
+        const std::string now = "now " + std::to_string(history.back()) + "/s   peak " + std::to_string(peak) + "/s";
+        const std::vector<std::string> activity =
+            wide ? box("ACTIVITY", {graph(bars), "", now, "last " + std::to_string(bars) + "s"}, activity_width)
+                 : box("ACTIVITY", {graph(bars), now}, activity_width);
+        if (wide)
+            for (std::size_t i = 0; i < top.size(); ++i)
+                top[i] += activity[i];
 
         // Header: the banner if it fits, otherwise a single title line.
         std::vector<std::string> header;
@@ -166,22 +212,24 @@ namespace Dashboard
             widest = std::max(widest, width_of(line));
             header.push_back(line);
         }
-        const bool logo = widest + 2 <= columns && header.size() + server.size() + 6 <= rows;
+        const bool logo = widest + 2 <= columns && header.size() + top.size() + 12 <= rows;
         if (!logo)
             header = {std::string("  Cyber Diomedes Relay server v") + Banner::APP_VERSION + " | by " + Banner::AUTHOR};
         else
         {
             for (std::size_t i = 0; i < 4; ++i)
                 header[i].insert(0, "  ");
-            header.insert(header.begin(), ""); // espaço acima do logo
+            header.insert(header.begin(), ""); // space above the logo
         }
         header.push_back("  " + repeat("─", std::min<std::size_t>(65, columns - 2)));
-        header.push_back(""); // espaço entre o separador e os painéis
+        header.push_back(""); // space between the separator and the panels
 
-        const bool side_by_side = columns >= 80;
-        const std::size_t event_width = side_by_side ? columns - 32 : std::max<std::size_t>(columns, 32);
-        const std::size_t used = header.size() + (side_by_side ? 0 : server.size());
-        const std::size_t height = side_by_side ? server.size() : (rows > used + 3 ? rows - used - 1 : 3);
+        // In a narrow and short window the activity box is the first to go.
+        if (!wide && header.size() + top.size() + activity.size() + 5 <= rows)
+            top.insert(top.end(), activity.begin(), activity.end());
+        const std::size_t event_width = full;
+        const std::size_t used = header.size() + top.size();
+        const std::size_t height = rows > used + 3 ? rows - used : 3;
 
         const std::size_t visible = height - 2;
         const auto &events = recent_events();
@@ -222,16 +270,10 @@ namespace Dashboard
                 color = Banner::SHADES[i - 1];
             add(Banner::paint(color, text));
         }
-        if (side_by_side)
-            for (std::size_t i = 0; i < panel.size(); ++i)
-                add(server[i] + panel[i]);
-        else
-        {
-            for (const auto &line : server)
-                add(line);
-            for (const auto &line : panel)
-                add(line);
-        }
+        for (const auto &line : top)
+            add(line);
+        for (const auto &line : panel)
+            add(line);
         screen.pop_back(); // no final newline, so the screen never scrolls
         std::cout << screen << "\033[J" << std::flush;
     }

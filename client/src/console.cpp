@@ -226,30 +226,29 @@ namespace
                     lines.push_back(notice(line, width));
                 continue;
             }
-            // Messages in a row from the same author form one block with a
-            // single name. Ours go on the right, theirs on the left.
+            // Every message is its own bubble, sized to its own text. Messages in a row
+            // from the same author share one name. Ours go on the right, theirs on the left.
             const std::size_t limit = std::max<std::size_t>(width * 3 / 4, 10) - 2;
             const std::string title = entry.own ? entry.time + " " + entry.name : entry.name + " " + entry.time;
-            std::size_t widest = length(title);
-            std::vector<std::string> body;
-            std::size_t last = index;
-            for (; last < entries.size() && !entries[last].name.empty() && entries[last].own == entry.own &&
-                   entries[last].time == entry.time;
-                 ++last)
-                for (const auto &line : wrap(entries[last].text, limit))
-                {
-                    widest = std::max(widest, length(line));
-                    body.push_back(line);
-                }
-            index = last - 1;
+            const Entry *previous = index ? &entries[index - 1] : nullptr;
+            const bool first = !previous || previous->name.empty() || previous->own != entry.own ||
+                               previous->time != entry.time;
+
+            const std::vector<std::string> body = wrap(entry.text, limit);
+            std::size_t widest = first ? length(title) : 0;
+            for (const auto &line : body)
+                widest = std::max(widest, length(line));
 
             const std::size_t bubble = std::min(width, widest + 2);
             const std::string margin(entry.own ? width - bubble : 0, ' ');
             const std::string rest(entry.own ? 0 : width - bubble, ' ');
             const std::string back = entry.own ? "\033[48;5;23m" : "\033[48;5;236m";
-            if (!lines.empty())
-                lines.push_back(std::string(width, ' '));
-            lines.push_back(margin + back + (entry.own ? "\033[92m" : "\033[96m") + pad(" " + title, bubble) + "\033[0m" + rest);
+            if (first)
+            {
+                if (!lines.empty())
+                    lines.push_back(std::string(width, ' '));
+                lines.push_back(margin + back + (entry.own ? "\033[92m" : "\033[96m") + pad(" " + title, bubble) + "\033[0m" + rest);
+            }
             for (const auto &line : body)
                 lines.push_back(margin + back + pad(" " + line, bubble) + "\033[0m" + rest);
         }
@@ -787,6 +786,18 @@ namespace Console
             {
                 ++i;
                 continue;
+            }
+            // Invisible characters that reorder text on screen (U+200E/F, U+202A-E, U+2066-9).
+            if (byte == 0xe2 && i + 2 < text.size())
+            {
+                const auto second = static_cast<unsigned char>(text[i + 1]);
+                const auto third = static_cast<unsigned char>(text[i + 2]);
+                if ((second == 0x80 && (third == 0x8e || third == 0x8f || (third >= 0xaa && third <= 0xae))) ||
+                    (second == 0x81 && third >= 0xa6 && third <= 0xa9))
+                {
+                    i += 2;
+                    continue;
+                }
             }
             clean += text[i];
         }

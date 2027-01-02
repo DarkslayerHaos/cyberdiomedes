@@ -24,6 +24,12 @@ namespace E2E
         Key ec{nullptr, &EVP_PKEY_free}; // X448
     };
 
+    /** Signed Deny or Cancel, tied to the request or answer it refers to. */
+    Bytes proof(const Key &identity, const std::string &label, const Bytes &from, const Bytes &to,
+                const Bytes &reference);
+    bool check_proof(const Bytes &message, const std::string &label, const Bytes &from, const Bytes &to,
+                     const Bytes &reference);
+
     /** What we keep from a chat request we sent. */
     struct Offer
     {
@@ -50,7 +56,7 @@ namespace E2E
     private:
         Bytes root_, send_chain_, receive_chain_;
         Keys own_;          // our ratchet keys, waiting for the peer to use it
-        Bytes peer_public_; // not empty: it is our turn to ratchet
+        Bytes peer_public_;                // not empty: it is our turn to ratchet
         std::uint64_t sent_ = 0, received_ = 0;
     };
 

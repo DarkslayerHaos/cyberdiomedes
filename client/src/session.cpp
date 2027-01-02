@@ -4,6 +4,7 @@
 #include <openssl/kdf.h>
 #include <openssl/params.h>
 #include <sodium.h>
+#include <ctime>
 
 namespace
 {
@@ -23,6 +24,8 @@ namespace
     // Message: flags(1) | counter(8) | [KEM ciphertext | new KEM public key] | encrypted text
     constexpr unsigned char RATCHET = 1;
     constexpr std::size_t HEADER = 1 + COUNTER;
+    constexpr std::size_t TIME = 8;                // request timestamp
+    constexpr std::int64_t MAX_REQUEST_AGE = 300;  // seconds, also tolerates clock differences
     constexpr std::size_t RATCHET_DATA = KEM_CIPHERTEXT + KEM_PUBLIC;
     constexpr std::size_t TAG = crypto_aead_xchacha20poly1305_ietf_ABYTES;
     // Both handshake messages start with: identity public key | KEM data.
@@ -314,6 +317,9 @@ namespace E2E
 
         result.message = Identity::public_bytes(identity);
         append(result.message, kem_public);
+        const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+        for (std::size_t i = 0; i < TIME; ++i)
+            result.message.push_back(static_cast<unsigned char>(now >> (8 * i)));
         result.message.insert(result.message.end(), nick.begin(), nick.end());
         append(result.message, Identity::sign(identity, signed_data("CD-request", from, to, {}, result.message)));
         return result;
@@ -321,10 +327,39 @@ namespace E2E
 
     bool check_offer(const Bytes &message, const Bytes &from, const Bytes &to, std::string &nick)
     {
-        if (!authentic("CD-request", message, from, to, {}))
+        if (message.size() < SIGNED_OFFSET + TIME + Protocol::SIGNATURE_SIZE ||
+            !authentic("CD-request", message, from, to, {}))
             return false;
-        nick.assign(message.begin() + SIGNED_OFFSET, message.end() - Protocol::SIGNATURE_SIZE);
+        std::uint64_t sent = 0;
+        for (std::size_t i = 0; i < TIME; ++i)
+            sent |= std::uint64_t{message[SIGNED_OFFSET + i]} << (8 * i);
+        // An old request, kept and delivered later, is refused.
+        const std::int64_t age = static_cast<std::int64_t>(std::time(nullptr)) - static_cast<std::int64_t>(sent);
+        if (age > MAX_REQUEST_AGE || age < -MAX_REQUEST_AGE)
+            return false;
+        nick.assign(message.begin() + SIGNED_OFFSET + TIME, message.end() - Protocol::SIGNATURE_SIZE);
         return true;
+    }
+
+    Bytes proof(const Key &identity, const std::string &label, const Bytes &from, const Bytes &to,
+                const Bytes &reference)
+    {
+        Bytes message = Identity::public_bytes(identity);
+        append(message, Identity::sign(identity, signed_data(label, from, to, reference, message)));
+        return message;
+    }
+
+    bool check_proof(const Bytes &message, const std::string &label, const Bytes &from, const Bytes &to,
+                     const Bytes &reference)
+    {
+        if (message.size() != Protocol::PUBLIC_KEY_SIZE + Protocol::SIGNATURE_SIZE)
+            return false;
+        const Bytes public_key(message.begin(), message.begin() + Protocol::PUBLIC_KEY_SIZE);
+        if (Identity::make_id(public_key) != from)
+            return false;
+        return Identity::verify(Identity::from_public(public_key.data(), public_key.size()),
+                                signed_data(label, from, to, reference, public_key),
+                                message.data() + public_key.size(), Protocol::SIGNATURE_SIZE);
     }
 
     Bytes accept(const Key &identity, const Bytes &from, const Bytes &to, const Bytes &request, Session &session)

@@ -5,7 +5,7 @@ CXX = g++
 
 # Source files
 SERVER_SRCS = server/main.cpp server/src/config.cpp server/src/server.cpp server/src/dashboard.cpp server/src/tls.cpp
-CLIENT_SRCS = client/main.cpp client/src/console.cpp client/src/profile.cpp client/src/session.cpp
+CLIENT_SRCS = client/main.cpp client/src/chat.cpp client/src/commands.cpp client/src/config.cpp client/src/console.cpp client/src/network.cpp client/src/profile.cpp client/src/session.cpp
 
 # Resources (application icon, Windows only)
 ICON = assets/resources.rc

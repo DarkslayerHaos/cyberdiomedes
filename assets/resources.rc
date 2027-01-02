@@ -13,8 +13,8 @@ MAINICON ICON "icon.ico"
 
 // Version Information
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION    0,2,0,0
-PRODUCTVERSION 0,2,0,0
+FILEVERSION    0,3,0,0
+PRODUCTVERSION 0,3,0,0
 FILEFLAGSMASK  VS_FFI_FILEFLAGSMASK
 FILEFLAGS      0x0L
 FILEOS         VOS_NT_WINDOWS32
@@ -27,12 +27,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "DarkslayerHaos"
             VALUE "FileDescription",  "Post-quantum encrypted console chat"
-            VALUE "FileVersion",      "0,2,0,0"
+            VALUE "FileVersion",      "0,3,0,0"
             VALUE "InternalName",     "CyberDiomedes"
             VALUE "LegalCopyright",   "2027 DarkslayerHaos. All rights reserved."
             VALUE "OriginalFilename", DIOMEDES_ORIG_NAME
             VALUE "ProductName",      "CyberDiomedes"
-            VALUE "ProductVersion",   "0,2,0,0"
+            VALUE "ProductVersion",   "0,3,0,0"
             VALUE "Comments",         "https://github.com/DarkslayerHaos/cyberdiomedes"
             VALUE "Repository",       "https://github.com/DarkslayerHaos/cyberdiomedes"
         END
